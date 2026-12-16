@@ -324,10 +324,26 @@ return new `+this.key+`();
     width: 135,
     heightMul: 1.5,
     liftMul: 0.9,
-    slow: 0.5,
     linger: 0.2,
     color: 13039245,
     desc: `지면에서 솟아오르는 회오리. 조준한 쪽(좌/우)으로 지면을 따라 화염탄과 같은 속도로 3초간 진행하며, 바닥이 끊긴 곳에 닿으면 사라집니다. 높이는 캐릭터 키의 1.5배. 닿은 상대는 30의 피해를 입고 공중으로 띄워지며, 닿는 동안과 닿은 뒤 0.2초까지 이동 속도가 절반이 됩니다.`,
+  },
+  {
+    id: `lumosMaxima`,
+    name: `루모스 막시마`,
+    category: `attack`,
+    kind: `lumos`,
+    attr: `3`,
+    combo: `3111`,
+    manaCost: 25,
+    cooldown: 8,
+    damage: 0,
+    speed: 560,
+    duration: 2.5,
+    blindDuration: 3,
+    areaMul: 1.5,
+    color: 16773280,
+    desc: `상대를 쫓아가는 빛을 소환합니다. 빛은 토네이도 속도의 70%로 가장 가까운 상대를 추적하며, 꼬리가 남습니다. 빛이 상대에게 닿거나 2.5초가 지나면 폭발하며, 캐릭터 키의 1.5배 지름 범위 안에 있던 상대는 피해 없이 3초간 실명합니다. 실명 중에는 시야가 캐릭터 키를 반지름으로 한 원만큼으로 좁아집니다.`,
   },
   {
     id: `grandExplosion`,
@@ -1141,7 +1157,7 @@ var re = class {
                 (this.afterimageAt = e + 40)))),
         !this.dashing)
       ) {
-        let r = e < this.recoverUntil ? h.slowMult : 1,
+        let r = 1,
           o =
             n.moveX *
             p.moveSpeed *
@@ -1271,7 +1287,7 @@ var re = class {
           this.auras.fade(this.cloakMul)));
     }
   },
-  Q = `"Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif`,
+  Q = `"GalmuriDot", system-ui, sans-serif`,
   ie = 46,
   $ = 108,
   ae = class {
@@ -1473,7 +1489,7 @@ var re = class {
         this.type === `floating`
           ? ((this.y = this.homeY + Math.sin(e / 700) * 14), this.layout())
           : this.type === `mover` && this.patrol
-            ? ((this.x += this.patrolDir * this.patrolSpeed * t),
+            ? ((this.x += this.patrolDir * this.patrolSpeed * t * this.statusSpeedMul()),
               ((tb) => tb.dx && ((this.x += tb.dx), (this.patrolDir = tb.dx > 0 ? 1 : -1)))(
                 this.scene.sim.pushOutOfSolids(
                   { x: this.x - ie / 2, y: this.y - $, w: ie, h: $ },
@@ -1493,10 +1509,15 @@ var re = class {
           t <= 0 && this.respawn());
       }
     }
+    /** 상태이상 반영: 속박(이동 불가)이면 0, 둔화면 이동 속도 배율 */
+    statusSpeedMul() {
+      return this.scene.sim.flags(this.c).freezeMove ? 0 : (this.c.buffs.stats.moveSpeedMult ?? 1);
+    }
     updateShooter(e) {
       let t = this.scene,
         n = t.player;
       if (
+        !this.scene.sim.flags(this.c).canCast ||
         !(t.testMode.attackSim && n.alive && !t.sim.isCloaked(n.c) && Math.abs(n.x - this.x) < 1300)
       ) {
         (this.windupGlow.setVisible(!1),
@@ -3700,6 +3721,44 @@ class TornadoView {
     return !0;
   }
 }
+/* 루모스 막시마: 빛 본체(맥동) + 지나온 자리를 이은 꼬리. 폭발 후 200ms 동안 사라짐 */
+class LumosView {
+  constructor(e, o) {
+    ((this.o = o),
+      (this.alive = !0),
+      (this.endAt = 0),
+      (this.trail = []),
+      (this.g = e.add.graphics().setDepth(_.projectile)));
+  }
+  update(now) {
+    let o = this.o,
+      g = this.g,
+      k = this.alive ? 1 : Math.max(0, 1 - (now - this.endAt) / 200);
+    if (k <= 0) {
+      g.destroy();
+      return !1;
+    }
+    if (this.alive) {
+      (this.trail.unshift({ x: o.x, y: o.y }), this.trail.length > 18 && (this.trail.length = 18));
+    }
+    g.clear();
+    const n = this.trail.length;
+    for (let i = 1; i < n; i++) {
+      let f = 1 - i / n,
+        a = this.trail[i - 1],
+        b = this.trail[i];
+      g.lineStyle(2 + 9 * f, o.color, 0.55 * f * k).beginPath();
+      g.moveTo(a.x, a.y).lineTo(b.x, b.y).strokePath();
+    }
+    if (this.alive) {
+      let pulse = 0.85 + 0.15 * Math.sin(now / 70);
+      (g.fillStyle(o.color, 0.22).fillCircle(o.x, o.y, 22 * pulse),
+        g.fillStyle(o.color, 0.5).fillCircle(o.x, o.y, 12 * pulse),
+        g.fillStyle(16777215, 0.95).fillCircle(o.x, o.y, 5));
+    }
+    return !0;
+  }
+}
 class SimView {
   constructor(e) {
     let sim = e.sim,
@@ -3803,7 +3862,7 @@ class SimView {
       (this.ents.get(t)?.die(r), this.ents.delete(t));
     });
     on(`status:add`, ({ target: t, status: st }) => {
-      (fx.floatText(t.x, t.y - 130, st.name, { color: st.color, size: 20 }),
+      (fx.floatText(t.x, t.y - 130, st.label ?? st.name, { color: st.color, size: 20 }),
         fx.ring(t.x, t.y - 40, { color: st.color, radius: 70, duration: 400 }),
         fx.sparkle(st.color, t.x, t.y - 40, 10));
     });
@@ -3836,6 +3895,19 @@ class SimView {
       let v = this.tornados.get(w);
       v && ((v.alive = !1), (v.endAt = sim.now));
     });
+    /* 루모스 막시마: 추적 빛 + 폭발 연출 */
+    this.lumos = new Map();
+    on(`lumos:start`, ({ lumos: o }) => this.lumos.set(o, new LumosView(e, o)));
+    on(`lumos:end`, ({ lumos: o, silent }) => {
+      let v = this.lumos.get(o);
+      v && ((v.alive = !1), (v.endAt = sim.now));
+      silent ||
+        (fx.ring(o.x, o.y, { color: 0xffdd33, radius: o.r, scaleY: 1, duration: 420 }),
+        fx.ring(o.x, o.y, { color: 0xffffff, radius: o.r * 0.5, scaleY: 1, duration: 260 }),
+        fx.sparkle(0xffdd33, o.x, o.y, 28));
+    });
+    /* 실명: 로컬 플레이어가 실명이면 시야를 캐릭터 키 반지름의 원으로 좁히는 덮개 */
+    ((this.scene = e), (this.blindG = e.add.graphics().setScrollFactor(0).setDepth(9000)));
     /* 시전 / 버프 */
     on(`cast`, ({ caster: c, spell: s, cost, damage, empowered, aim }) => {
       (c.view?.playCast?.(),
@@ -3873,11 +3945,38 @@ class SimView {
     on(`shield:break`, ({ target: t }) => t.view?.auras?.shieldBreak());
     on(`shield:expire`, ({ target: t }) => t.view?.auras?.shieldExpire());
   }
+  /* 실명 덮개: 화면 고정 검은 막에 캐릭터 키 반지름의 구멍을 냄. 바깥은 방사형 사각형 조각(쿼드)으로 채워 구멍을 만듦 */
+  updateBlind() {
+    let g = this.blindG,
+      scene = this.scene,
+      c = scene.player?.c,
+      cam = scene.cameras?.main;
+    if (!c || !cam || !c.buffs.hasTag("blind")) return g.clear();
+    let p = c.center(),
+      cx = p.x - cam.worldView.x,
+      cy = p.y - cam.worldView.y,
+      r = c.hitH,
+      R = Math.hypot(cam.width, cam.height) * 2,
+      N = 96,
+      inner = [],
+      outer = [];
+    for (let i = 0; i <= N; i++) {
+      let a = (i / N) * Math.PI * 2,
+        ca = Math.cos(a),
+        sa = Math.sin(a);
+      (inner.push({ x: cx + r * ca, y: cy + r * sa }), outer.push({ x: cx + R * ca, y: cy + R * sa }));
+    }
+    g.clear().fillStyle(0, 0.94);
+    for (let i = 0; i < N; i++) g.fillPoints([inner[i], inner[i + 1], outer[i + 1], outer[i]], !0);
+    g.lineStyle(2, 16773280, 0.45).strokeCircle(cx, cy, r);
+  }
   update(now, dt) {
     for (let v of this.ents.values()) v.update(now);
     for (let v of this.fogs.values()) v.update(now);
     for (let v of this.thorns.values()) v.update(now);
     for (let [w, v] of this.tornados) v.update(now) || this.tornados.delete(w);
+    for (let [o, v] of this.lumos) v.update(now) || this.lumos.delete(o);
+    this.updateBlind();
     for (let v of this.flowers.values()) v.update(now);
     for (let v of this.proj.values()) v.update(dt);
     for (let [v, r] of this.volleys)
@@ -4040,6 +4139,14 @@ const SIMCORE = (() => {
   }
 
   /** 버프/상태이상 보관함. version 은 내용이 바뀔 때마다 증가 → flags/stats 캐시 무효화 기준 */
+  /** 둔화 상태이상: 토네이도 접촉과 마법 실패가 같은 상태를 씀 (중복 적용 없이 긴 쪽 시간만 남김) */
+  const SLOW_STATUS = { id: "slow", name: "둔화", color: 0x9ad4ff, mult: 0.5 };
+  /** 원(cx, cy, r) 이 사각형 rect 와 닿는지 (사각형에서 원 중심에 가장 가까운 점까지의 거리로 판정) */
+  function circleHitsRect(cx, cy, r, rect) {
+    const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w)),
+      ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+    return (nx - cx) ** 2 + (ny - cy) ** 2 <= r * r;
+  }
   class Buffs {
     constructor() {
       this.map = new Map();
@@ -4629,6 +4736,32 @@ const SIMCORE = (() => {
         blocksProjectiles: false,
       });
     },
+    /** 루모스 막시마: 시전자 가슴 높이에서 빛을 소환. 가장 가까운 상대를 speed 로 추적 (상대가 없으면 조준 방향으로 직진).
+     *  닿거나 duration 이 지나면 폭발 (stepLumos / endLumos 참고). 범위 원의 반지름 = 시전자 키의 절반 × areaMul (기본 1.5배 → 지름 = 키×1.5) */
+    lumos(sim, { caster, spell }) {
+      const a = caster.aimDir ?? { x: 0, y: 0 },
+        len = Math.hypot(a.x, a.y),
+        facing = caster.facing >= 0 ? 1 : -1;
+      const dir = len > 0.05 ? { x: a.x / len, y: a.y / len } : { x: facing, y: 0 };
+      sim.spawnWorldObject("lumos", {
+        id: sim.nextId++,
+        spell,
+        team: caster.team,
+        caster,
+        color: spell.color,
+        speed: spell.speed,
+        dx: dir.x,
+        dy: dir.y,
+        x: caster.x,
+        y: caster.y - caster.hitH / 2,
+        r: (caster.hitH / 2) * spell.areaMul,
+        bornAt: sim.now,
+        expiresAt: sim.now + spell.duration * 1000,
+        active: true,
+        blocksMove: false,
+        blocksProjectiles: false,
+      });
+    },
     /** 토네이도: 시전자 쪽 지면에 키×heightMul 높이로 생성, 조준한 좌/우로 지면을 따라 speed 로 진행 (stepTornado 참고) */
     tornado(sim, { caster, spell, damage }) {
       const ax = caster.aimDir?.x ?? 0;
@@ -4857,7 +4990,8 @@ const SIMCORE = (() => {
     fog: { required: ["duration", "width", "height", "dps"] },
     thornWall: { required: ["duration", "length", "thickness", "tick"] },
     flowerField: { required: ["duration", "width", "heal"] },
-    tornado: { required: ["duration", "speed", "width", "heightMul", "liftMul", "slow", "linger"] },
+    tornado: { required: ["duration", "speed", "width", "heightMul", "liftMul", "linger"] },
+    lumos: { required: ["duration", "speed", "blindDuration", "areaMul"] },
     counter: { required: ["duration"] },
     summon: { required: ["duration"] },
     status: { required: ["duration"] },
@@ -4908,6 +5042,12 @@ const SIMCORE = (() => {
       startEvent: "tornado:start",
       step: (sim, o, dt) => sim.stepTornado(o, dt),
       end: (sim, o) => sim.endTornado(o),
+    },
+    lumos: {
+      list: "lumos",
+      startEvent: "lumos:start",
+      step: (sim, o, dt) => sim.stepLumos(o, dt),
+      end: (sim, o, silent) => sim.endLumos(o, silent),
     },
     barrier: {
       list: "barriers",
@@ -5353,6 +5493,40 @@ const SIMCORE = (() => {
 
     /* ───── 상태이상 ───── */
     /** 상태이상 부여: st = {id,name,color,duration(초),tags,params,stats,source}. 같은 id 는 갱신(지속시간 초기화) */
+    /** 둔화를 seconds 초 동안 건다. 이미 걸려 있으면 새로 쌓지 않고 남은 시간만 더 긴 값으로 맞춤 */
+    applySlow(target, seconds, mult = SLOW_STATUS.mult) {
+      (target.slows ??= []).push({ mult, until: this.now + seconds * 1000 });
+      this.refreshSlow(target);
+    }
+    /** 둔화 목록에서 시간이 남은 것 중 가장 센(배율이 가장 낮은) 것을 골라 상태이상에 반영. 같은 세기면 더 오래 남은 쪽 */
+    refreshSlow(target) {
+      const now = this.now;
+      const list = (target.slows ??= []).filter((s) => s.until > now);
+      target.slows = list;
+      const buff = target.buffs.map.get(SLOW_STATUS.id);
+      if (!list.length) {
+        if (buff) buff.expiresAt = now; // 다음 buffs.update 에서 정상 만료 처리(status:end)
+        return;
+      }
+      let best = list[0];
+      for (const s of list)
+        if (s.mult < best.mult || (s.mult === best.mult && s.until > best.until)) best = s;
+      if (buff) {
+        buff.stats.moveSpeedMult = best.mult;
+        buff.expiresAt = best.until;
+        target.buffs.version++;
+        return;
+      }
+      this.applyStatus(target, {
+        id: SLOW_STATUS.id,
+        name: SLOW_STATUS.name,
+        label: SLOW_STATUS.name,
+        color: SLOW_STATUS.color,
+        duration: (best.until - now) / 1000,
+        harmful: true,
+        stats: { moveSpeedMult: best.mult },
+      });
+    }
     applyStatus(target, st) {
       if (!target.alive) return null;
       const tags = st.tags ?? [];
@@ -5387,9 +5561,11 @@ const SIMCORE = (() => {
         this.now,
       );
       if (!e) return null;
+      const label = st.label ?? (tags.includes("root") ? "속박" : null);
       const status = {
         id: spell.id,
         name: spell.name,
+        label,
         color: spell.color,
         duration: st.duration,
         tags,
@@ -5614,6 +5790,7 @@ const SIMCORE = (() => {
       c.spellLockUntil = now + lockMs;
       c.spellLockTotal = lockMs;
       c.recoverUntil = now + lockMs;
+      this.applySlow(c, lockMs / 1000); // 이동 감속은 둔화 상태이상으로 (배율 SLOW_STATUS.mult 그대로)
       this.emit("fail:penalty", { caster: c, loss, lockMs, until: c.spellLockUntil });
     }
     takeMana(c, base) {
@@ -6092,17 +6269,7 @@ const SIMCORE = (() => {
           this.emit("tornado:hit", { tornado: w, target: t });
         }
         t.tornadoLift = w.by - w.h * w.spell.liftMul;
-        const b = t.buffs.map.get(w.spell.id);
-        if (b) b.expiresAt = this.now + w.spell.linger * 1000;
-        else
-          this.applyStatus(t, {
-            id: w.spell.id,
-            name: w.spell.name,
-            color: w.spell.color,
-            duration: w.spell.linger,
-            harmful: true,
-            stats: { moveSpeedMult: w.spell.slow },
-          });
+        this.applySlow(t, w.spell.linger);
       }
       for (const t of w.touching) if (!now.has(t)) t.tornadoLift = null;
       w.touching = now;
@@ -6113,6 +6280,49 @@ const SIMCORE = (() => {
       for (const t of w.touching) t.tornadoLift = null;
       w.touching.clear();
       this.emit("tornado:end", { tornado: w });
+    }
+    /** 루모스 매 틱: 가장 가까운 상대 쪽으로 speed 만큼 이동 (상대가 없으면 조준 방향 직진). 상대 판정 사각형이 빛의 범위 원에 닿으면 폭발 */
+    stepLumos(o, dt) {
+      const foes = this.targetsOf(o.team).filter((t) => t.alive);
+      let target = null,
+        best = Infinity;
+      for (const t of foes) {
+        const c = t.center(),
+          d = Math.hypot(c.x - o.x, c.y - o.y);
+        if (d < best) ((best = d), (target = c));
+      }
+      const step = o.speed * dt;
+      if (target && best > 0) {
+        const m = Math.min(step, best);
+        o.x += ((target.x - o.x) / best) * m;
+        o.y += ((target.y - o.y) / best) * m;
+      } else {
+        o.x += o.dx * step;
+        o.y += o.dy * step;
+      }
+      for (const t of foes)
+        if (circleHitsRect(o.x, o.y, o.r, t.hitRect())) return this.endLumos(o, false);
+    }
+    /** 루모스 종료: silent 이 아니면 범위 안의 상대를 실명시킴 (피해 없음). 연출은 lumos:end 이벤트로 */
+    endLumos(o, silent) {
+      if (!o.active) return;
+      o.active = false;
+      const hits = [];
+      if (!silent)
+        for (const t of this.targetsOf(o.team)) {
+          if (!t.alive || !circleHitsRect(o.x, o.y, o.r, t.hitRect())) continue;
+          hits.push(t);
+          this.applyStatus(t, {
+            id: "blind",
+            name: "실명",
+            label: "실명",
+            color: o.color,
+            duration: o.spell.blindDuration,
+            tags: ["blind"],
+            harmful: true,
+          });
+        }
+      this.emit("lumos:end", { lumos: o, hits, silent: !!silent });
     }
     endFlower(f) {
       if (!f.active) return;
@@ -6209,6 +6419,7 @@ const SIMCORE = (() => {
     step(dt, now) {
       this.now = now;
       for (const c of this.combatants) {
+        this.refreshSlow(c);
         this.tickBuffs(c, now); // 마지막 틱이 만료 시각과 겹치면 만료 전에 처리
         this.emitStatusEnd(c, c.buffs.update(now), "expire");
         if (c.alive && c.manaRegen) c.mana = Math.min(c.maxMana, c.mana + c.manaRegen * dt);
@@ -6250,6 +6461,7 @@ const SIMCORE = (() => {
     Combatant,
     Entity,
     Buffs,
+    SLOW_STATUS,
     SpellInput,
     KIND_HANDLERS,
     KIND_META,
@@ -8961,9 +9173,15 @@ var KIND_FMT = {
     ],
   },
   tornado: {
-    log: (e) => `${e.duration}초 · 속도 ${e.speed}px/s · 둔화 ${Math.round((1 - e.slow) * 100)}%`,
+    log: (e) => `${e.duration}초 · 속도 ${e.speed}px/s · 둔화 ${Math.round((1 - SIMCORE.SLOW_STATUS.mult) * 100)}%`,
     info: (e) => [
-      `지면을 따라 진행하는 회오리 (높이 키×${e.heightMul}), ${e.duration}초 유지. 닿은 상대는 1회 피해를 입고 발끝이 회오리 높이 근처까지 떠오르며, 닿는 동안과 닿은 뒤 ${e.linger}초까지 이동 속도가 ${Math.round(e.slow * 100)}%가 됩니다`,
+      `지면을 따라 진행하는 회오리 (높이 키×${e.heightMul}), ${e.duration}초 유지. 닿은 상대는 1회 피해를 입고 발끝이 회오리 높이 근처까지 떠오르며, 닿는 동안과 닿은 뒤 ${e.linger}초까지 이동 속도가 ${Math.round(SIMCORE.SLOW_STATUS.mult * 100)}%가 됩니다`,
+    ],
+  },
+  lumos: {
+    log: (e) => `${e.duration}초 · 속도 ${e.speed}px/s · 실명 ${e.blindDuration}초`,
+    info: (e) => [
+      `가장 가까운 상대를 추적하는 빛 (상대가 없으면 조준 방향으로 직진). 빛이 상대에게 닿거나 ${e.duration}초가 지나면, 캐릭터 키의 1.5배 지름 원 범위의 상대가 피해 없이 ${e.blindDuration}초간 실명합니다`,
     ],
   },
   flowerField: {
