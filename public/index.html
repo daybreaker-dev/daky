@@ -1486,8 +1486,11 @@ var re = class {
           ((this.hitUntil = 0), this.sprite.setFrame(this.baseFrame)),
         this.alive)
       )
+        (this.statusTint(),
         this.type === `floating`
-          ? ((this.y = this.homeY + Math.sin(e / 700) * 14), this.layout())
+          ? ((this.bobT = (this.bobT ?? 0) + t * 1e3 * this.statusSpeedMul()),
+            (this.y = this.homeY + Math.sin(this.bobT / 700) * 14),
+            this.layout())
           : this.type === `mover` && this.patrol
             ? ((this.x += this.patrolDir * this.patrolSpeed * t * this.statusSpeedMul()),
               ((tb) => tb.dx && ((this.x += tb.dx), (this.patrolDir = tb.dx > 0 ? 1 : -1)))(
@@ -1499,7 +1502,7 @@ var re = class {
               this.x > this.patrol.max && (this.patrolDir = -1),
               this.x < this.patrol.min && (this.patrolDir = 1),
               this.layout())
-            : this.type === `shooter` && this.updateShooter(e);
+            : this.type === `shooter` && this.updateShooter(e));
       else {
         let t = Math.max(0, this.respawnAt - e);
         (this.respawnText
@@ -1510,8 +1513,18 @@ var re = class {
       }
     }
     /** 상태이상 반영: 속박(이동 불가)이면 0, 둔화면 이동 속도 배율 */
+    /** 상태이상이 있으면 가장 먼저 건 상태의 색으로 허수아비를 물들임 (정지·고정 허수아비도 적용이 보이도록) */
+    statusTint() {
+      let col = null;
+      for (const b of this.c.buffs.map.values())
+        if (b.spell?.color != null) {
+          col = b.spell.color;
+          break;
+        }
+      col == null ? this.sprite.clearTint() : this.sprite.setTint(col);
+    }
     statusSpeedMul() {
-      return this.scene.sim.flags(this.c).freezeMove ? 0 : (this.c.buffs.stats.moveSpeedMult ?? 1);
+      return this.scene.sim.flags(this.c).canMove ? (this.c.buffs.stats.moveSpeedMult ?? 1) : 0;
     }
     updateShooter(e) {
       let t = this.scene,
@@ -4725,7 +4738,7 @@ const SIMCORE = (() => {
         team: caster.team,
         caster,
         cx: caster.x,
-        fy: caster.y,
+        fy: sim.floorAt(caster.x, caster.y) ?? caster.y, // 공중에서 써도 발밑이 아니라 아래 바닥에 생성
         width: spell.width,
         heal: spell.heal,
         acc: 0,
@@ -6191,14 +6204,23 @@ const SIMCORE = (() => {
           [b.x + b.w - q.x, 0],
         ];
         if (axes !== "x") opts.push([0, -(q.y + q.h - b.y)], [0, b.y + b.h - q.y]);
-        let m = opts[0];
-        for (const o of opts) if (Math.abs(o[0] + o[1]) < Math.abs(m[0] + m[1])) m = o;
+        // 지형(바닥 등) 속으로 밀려 들어가는 방향은 제외: 가시벽이 머리 쪽을 누를 때 발이 바닥을 뚫지 않도록
+        const safe = opts.filter((o) => !this.inTerrain({ x: q.x + o[0], y: q.y + o[1], w: q.w, h: q.h }));
+        const cands = safe.length ? safe : opts;
+        let m = cands[0];
+        for (const o of cands) if (Math.abs(o[0] + o[1]) < Math.abs(m[0] + m[1])) m = o;
         q.x += m[0];
         q.y += m[1];
         dx += m[0];
         dy += m[1];
       }
       return { dx, dy };
+    }
+    /** 사각형 r 이 지형(this.solids: 바닥·벽 등 움직이지 않는 판)과 겹치는지 */
+    inTerrain(r) {
+      return (this.solids ?? []).some(
+        (s) => r.x < s.x + s.w && r.x + r.w > s.x && r.y < s.y + s.h && r.y + r.h > s.y,
+      );
     }
     pushOutOfThorns(r, axes) {
       return this.pushOutOfSolids(r, axes);
