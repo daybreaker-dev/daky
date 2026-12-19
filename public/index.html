@@ -5594,637 +5594,6 @@ const SIMCORE = (() => {
       const hs = this.handlers.get(type);
       if (hs) for (const fn of [...hs]) fn(data);
     }
-
-    add(c) {
-      if (this.spells.length && !c.input) {
-        c.input = new SpellInput(this.spells, this.rules);
-        c.input.owner = c;
-      }
-      this.combatants.push(c);
-      return c;
-    }
-    enemiesOf(team) {
-      return this.combatants.filter((c) => c.alive && c.team !== team);
-    }
-    /** 공격이 맞을 수 있는 모든 대상: 상대 전투원 + 상대 소환물 (자동 조준은 전투원만 쓰므로 enemiesOf/visibleEnemiesOf 를 그대로 사용) */
-    targetsOf(team) {
-      return [
-        ...this.enemiesOf(team),
-        ...this.entities.filter((e) => e.alive && e.targetable && e.team !== team),
-      ];
-    }
-    /** c 가 자기 팀의 안개 안에 있는가 (= 상대에게 모습이 가려진 상태) */
-    isCloaked(c) {
-      if (!c.alive) return false;
-      const p = c.center();
-      return this.fogs.some(
-        (f) =>
-          f.active &&
-          f.team === c.team &&
-          p.x >= f.x - f.w / 2 &&
-          p.x <= f.x + f.w / 2 &&
-          p.y >= f.bottom - f.h &&
-          p.y <= f.bottom,
-      );
-    }
-    /** viewerTeam 의 시점에서 c 가 가려져 있는가 (화면 표시·자동 조준에서 제외할 때 사용) */
-    /** 자동 조준 대상: 안개 속에 숨은 상대는 제외 */
-    visibleEnemiesOf(team) {
-      return this.enemiesOf(team).filter((c) => !this.isCloaked(c));
-    }
-
-    isInvulnerable(c) {
-      if (this.now < c.invulnUntil) return true;
-      if (c.buffs.hasTag("invulnerable")) return true;
-      for (const b of c.buffs.map.values()) if (b.spell.kind === "guard") return true;
-      return false;
-    }
-
-    /* ───── 시전 ───── */
-    costMult() {
-      return this.mods.manaCostMultiplier ? this.mods.manaCostMultiplier() : 1;
-    }
-    cooldownMult() {
-      return this.mods.cooldownMultiplier ? this.mods.cooldownMultiplier() : 1;
-    }
-    effectiveCost(spell) {
-      return spell.manaCost * this.costMult();
-    }
-    canAfford(c, spell) {
-      return c.mana >= this.effectiveCost(spell);
-    }
-    cooldownOf(c, spell, now = this.now) {
-      const end = c.cooldownEnd.get(spell.cdGroup ?? spell.id) ?? 0;
-      return { remaining: Math.max(0, end - now), total: spell.cooldown * 1000 };
-    }
-    /** 번개 계열(hitscan) 범위: 시전자의 현재 몸 위치 + 시전 때의 지팡이 오프셋에서 고정된 방향으로 */
-    beamLine(beam) {
-      const c = beam.caster.center(),
-        a = { x: c.x + beam.offset.x, y: c.y + beam.offset.y },
-        d = beam.dir;
-      let b = { x: a.x + d.x * beam.spell.range, y: a.y + d.y * beam.spell.range };
-      if (b.y > this.groundY && d.y > 0) {
-        const k = (this.groundY - a.y) / (b.y - a.y);
-        b = { x: a.x + (b.x - a.x) * k, y: this.groundY };
-      }
-      return { a, b };
-    }
-    /** 자연의 속박: 시전자의 현재 몸 중심에서 반지름(키×radiusMul) 안의 상대에게 피해 + 속박(root) */
-    fireBind(beam) {
-      const { caster, spell, damage } = beam,
-        c = caster.center(),
-        radius = caster.hitH * spell.radiusMul;
-      this.emit("bind", { caster, spell, x: c.x, y: c.y, radius });
-      for (const t of this.targetsOf(caster.team)) {
-        if (distPointRect(c.x, c.y, t.hitRect()) > radius) continue;
-        const inv = this.isInvulnerable(t);
-        this.damage(t, damage, { spellId: spell.id, color: spell.color, point: t.center() });
-        if (!inv && t.alive)
-          this.applyStatus(t, {
-            id: spell.id,
-            name: spell.name,
-            color: spell.color,
-            duration: spell.rootDuration,
-            tags: ["root"],
-            source: caster.id,
-          });
-        this.emit("bind:hit", { target: t, spell });
-      }
-    }
-    fireBeam(beam) {
-      if (beam.spell.kind === "bind") return this.fireBind(beam);
-      const { caster, spell, damage, dir } = beam,
-        { a, b } = this.beamLine(beam);
-      this.emit("hitscan", { caster, spell, from: a, to: b, dirX: dir.x });
-      for (const t of this.targetsOf(caster.team)) {
-        if (segRect(a.x, a.y, b.x, b.y, t.hitRect(), spell.width / 2) === null) continue;
-        this.damage(t, damage, {
-          spellId: spell.id,
-          color: spell.color,
-          point: t.center(),
-          dirX: dir.x,
-        });
-        this.emit("hitscan:hit", { target: t, spell });
-      }
-    }
-    clearCooldowns(c) {
-      c.cooldownEnd.clear();
-    }
-
-    cast(c, spell, aim) {
-      const fail = (reason, extra = {}) => {
-        const r = { ok: false, reason, spell, caster: c, ...extra };
-        this.emit("cast:fail", r);
-        return r;
-      };
-      if (!c.alive) return fail("dead");
-      if (!this.flags(c).canCast) return fail("silenced");
-      const cd = this.cooldownOf(c, spell);
-      if (cd.remaining > 0) return fail("cooldown", { remaining: cd.remaining });
-      const cost = this.effectiveCost(spell);
-      if (c.mana < cost) return fail("mana", { need: Math.ceil(cost), have: Math.floor(c.mana) });
-      c.spendMana(cost);
-      c.cooldownEnd.set(
-        spell.cdGroup ?? spell.id,
-        this.now + spell.cooldown * 1000 * this.cooldownMult(),
-      );
-      const thief = this.tryIntercept(c, spell.combo?.[0], spell); // 상대의 마법 간파에 걸렸는지 (마나·쿨타임은 이미 소모됨)
-      if (thief) return this.castStolen(c, thief, spell, cost);
-      const mult = c.buffs.stats.damageMult;
-      const empowered = spell.category === "attack" && mult > 1;
-      const damage = spell.category === "attack" ? Math.round(spell.damage * mult) : 0;
-      const ctx = { caster: c, spell, aim, damage, empowered };
-      KIND_HANDLERS[spell.kind](this, ctx);
-      this.emit("cast", { caster: c, spell, cost: Math.round(cost), damage, empowered, aim });
-      return { ok: true, ctx };
-    }
-
-    /* ───── 마법 간파 ─────
-     * source(마법을 쓰는 쪽: 전투원 또는 소환물)가 key('1'|'2'|'3' = 마법 첫 키)로 시작하는 마법을 발동하려 할 때,
-     * 상대에게 같은 속성의 spellSteal 상태가 있으면 그 상태를 소모하고 간파한 전투원(thief)을 돌려줍니다. 없으면 null.
-     * 고위 마법(4로 시작)은 대상이 아님. 소환물 공격처럼 cast() 를 거치지 않는 공격도 이 함수를 직접 호출해 간파를 지원 */
-    tryIntercept(source, key, spell = null) {
-      if (typeof key !== "string" || key.length !== 1 || !"123".includes(key)) return null;
-      for (const t of this.enemiesOf(source.team)) {
-        for (const b of t.buffs.withTag("spellSteal")) {
-          if (b.params.attr !== key) continue;
-          t.buffs.remove(b.spell.id);
-          this.emitStatusEnd(t, [b], "used");
-          this.emit("spell:stolen", { source, thief: t, spell, attr: key });
-          return t;
-        }
-      }
-      return null;
-    }
-    /** 결투: 네트워크로 받은 상대의 시전을 그대로 재현 (마나·쿨타임은 상대 쪽에서 이미 처리).
-     *  countered: 시전자 쪽 판정에서 간파당했는지 — 간파당했으면 내(=c 의 상대) 간파 상태를 소모하고 내가 대신 발동 */
-    castRemote(c, spell, aim, { damage = 0, empowered = false, countered = false } = {}) {
-      if (!c.alive) return null;
-      if (countered) {
-        const thief = this.enemiesOf(c.team)[0];
-        if (!thief) return null;
-        const key = spell.combo?.[0],
-          b = thief.buffs.withTag("spellSteal").find((x) => x.params.attr === key);
-        if (b) {
-          thief.buffs.remove(b.spell.id);
-          this.emitStatusEnd(thief, [b], "used");
-        }
-        this.emit("spell:stolen", { source: c, thief, spell, attr: key });
-        return this.castStolen(c, thief, spell, 0);
-      }
-      KIND_HANDLERS[spell.kind](this, { caster: c, spell, aim, damage, empowered });
-      this.emit("cast", { caster: c, spell, cost: 0, damage, empowered, aim, remote: true });
-      return { ok: true };
-    }
-    /** 간파된 마법: 원래 시전자는 효과 없이 마나·쿨타임만 잃고, 간파한 쪽이 (마나·쿨타임 없이) 상대를 향해 그 마법을 발동. 다시 간파되지는 않음 */
-    castStolen(c, thief, spell, cost) {
-      this.emit("cast:countered", { caster: c, thief, spell, cost: Math.round(cost) });
-      const aim = this.stealAim(thief, c);
-      const mult = thief.buffs.stats.damageMult,
-        empowered = spell.category === "attack" && mult > 1;
-      const damage = spell.category === "attack" ? Math.round(spell.damage * mult) : 0;
-      KIND_HANDLERS[spell.kind](this, { caster: thief, spell, aim, damage, empowered });
-      this.emit("cast", {
-        caster: thief,
-        spell,
-        cost: 0,
-        damage,
-        empowered,
-        aim,
-        stolen: true,
-        from: c,
-      });
-      return { ok: true, countered: true, thief };
-    }
-    /** 간파한 쪽의 몸 중심에서 원래 시전자 방향으로 향하는 조준 (화면 정보는 간파자 기준 1280×720 근사) */
-    stealAim(thief, src) {
-      const o = thief.center(),
-        s = src.center(),
-        d = Math.hypot(s.x - o.x, s.y - o.y) || 1,
-        dir = { x: (s.x - o.x) / d, y: (s.y - o.y) / d };
-      return {
-        origin: { x: o.x, y: o.y },
-        dir,
-        angle: Math.atan2(dir.y, dir.x),
-        view: {
-          left: thief.x - 640,
-          right: thief.x + 640,
-          top: thief.y - 560,
-          bottom: thief.y + 160,
-        },
-      };
-    }
-
-    /* ───── 피해 ───── */
-    damage(t, amount, info = {}) {
-      if (t.remote) return 0; // 결투: 네트워크 상대 캐릭터의 피해는 상대 화면(맞는 쪽)이 판정해 알려 줌
-      if (!t.alive || amount <= 0) return 0;
-      const base = {
-        target: t,
-        spellId: info.spellId,
-        point: info.point,
-        dirX: info.dirX,
-        color: info.color,
-        reflected: !!info.reflected,
-      };
-      if (this.isInvulnerable(t)) {
-        this.emit("damage", { ...base, amount: 0, blocked: "invuln" });
-        return 0;
-      }
-      let rest = amount;
-      if (t.shield && t.shield.hp > 0) {
-        const ab = Math.min(t.shield.hp, rest);
-        t.shield.hp -= ab;
-        rest -= ab;
-        this.emit("shield:hit", { target: t, point: info.point });
-        this.emit("damage", {
-          ...base,
-          amount: 0,
-          absorbed: ab,
-          shieldLeft: Math.round(t.shield.hp),
-        });
-        if (t.shield.hp <= 0) this.breakShield(t);
-        if (rest <= 0) return 0;
-      }
-      const hold = this.mods.holdHp ? this.mods.holdHp(t) : false;
-      let dealt;
-      if (t.roundDamage) {
-        dealt = Math.min(t.hp, Math.round(rest));
-        t.hp -= dealt;
-        t.totalDamage += dealt;
-      } else {
-        dealt = rest;
-        if (!hold) t.hp = Math.max(0, t.hp - rest);
-      }
-      this.emit("damage", {
-        ...base,
-        amount: t.roundDamage ? dealt : Math.round(dealt),
-        hpLeft: Math.round(t.hp),
-        maxHp: t.maxHp,
-      });
-      if (t.hp <= 0) this.kill(t);
-      return dealt;
-    }
-    kill(t) {
-      if (t.isEntity) return this.killEntity(t, "killed");
-      t.alive = false;
-      this.emitStatusEnd(t, t.buffs.clear(), "down");
-      t.shield = null;
-      t.input?.reset();
-      this.emit("down", { target: t });
-    }
-    revive(t) {
-      t.alive = true;
-      t.restore();
-      t.input?.reset();
-      this.emit("revive", { target: t });
-    }
-
-    /* ───── 상태이상 ───── */
-    /** 상태이상 부여: st = {id,name,color,duration(초),tags,params,stats,source}. 같은 id 는 갱신(지속시간 초기화) */
-    /** 둔화를 seconds 초 동안 건다. 이미 걸려 있으면 새로 쌓지 않고 남은 시간만 더 긴 값으로 맞춤 */
-    applySlow(target, seconds, mult = SLOW_STATUS.mult) {
-      (target.slows ??= []).push({ mult, until: this.now + seconds * 1000 });
-      this.refreshSlow(target);
-    }
-    /** 둔화 목록에서 시간이 남은 것 중 가장 센(배율이 가장 낮은) 것을 골라 상태이상에 반영. 같은 세기면 더 오래 남은 쪽 */
-    refreshSlow(target) {
-      const now = this.now;
-      const list = (target.slows ??= []).filter((s) => s.until > now);
-      target.slows = list;
-      const buff = target.buffs.map.get(SLOW_STATUS.id);
-      if (!list.length) {
-        if (buff) buff.expiresAt = now; // 다음 buffs.update 에서 정상 만료 처리(status:end)
-        return;
-      }
-      let best = list[0];
-      for (const s of list)
-        if (s.mult < best.mult || (s.mult === best.mult && s.until > best.until)) best = s;
-      if (buff) {
-        buff.stats.moveSpeedMult = best.mult;
-        buff.expiresAt = best.until;
-        target.buffs.version++;
-        return;
-      }
-      this.applyStatus(target, {
-        id: SLOW_STATUS.id,
-        name: SLOW_STATUS.name,
-        label: SLOW_STATUS.name,
-        color: SLOW_STATUS.color,
-        duration: (best.until - now) / 1000,
-        harmful: true,
-        stats: { moveSpeedMult: best.mult },
-      });
-    }
-    applyStatus(target, st) {
-      if (!target.alive) return null;
-      const tags = st.tags ?? [];
-      if (target.buffs.isImmune(tags)) {
-        this.emit("status:resist", {
-          target,
-          status: { id: st.id, name: st.name ?? st.id, color: st.color ?? 0xffffff, tags },
-        });
-        return null;
-      }
-      const spell = {
-        id: st.id,
-        name: st.name ?? st.id,
-        color: st.color ?? 0xffffff,
-        kind: "status",
-      };
-      const e = target.buffs.add(
-        spell,
-        {
-          duration: st.duration,
-          stats: st.stats,
-          tags: st.tags,
-          params: st.params,
-          source: st.source ?? null,
-          stacking: st.stacking,
-          maxStacks: st.maxStacks,
-          tick: st.tick ?? null,
-          harmful: !!st.harmful,
-          immune: st.immune ?? null,
-          tint: st.tint ?? null,
-        },
-        this.now,
-      );
-      if (!e) return null;
-      const label = st.label ?? (tags.includes("root") ? "속박" : null);
-      const status = {
-        id: spell.id,
-        name: spell.name,
-        label,
-        color: spell.color,
-        duration: st.duration,
-        tags,
-        params: st.params ?? {},
-        source: st.source ?? null,
-        stacks: e.stacks,
-      };
-      this.emit("status:add", { target, status });
-      return status;
-    }
-    /** 상대(원격) 전투원의 상태를 소유자가 보낸 목록 [[id,남은ms,중첩]] 에 맞춤 — 시전 재현만으로는 어긋날 수 있는 버프·상태이상을 바로잡는 안전망.
-     *  없는 것은 마법 데이터로 만들어 추가, 남은 시간·중첩 차이는 보정, 목록에 없는 것은 걸린 지 grace(ms) 지난 뒤 제거 */
-    syncBuffs(target, list, now, grace = 500) {
-      const have = new Set();
-      for (const [id, rem, stacks] of list || []) {
-        have.add(id);
-        const b = target.buffs.map.get(id);
-        if (b) {
-          let ch = false;
-          if (Math.abs(b.expiresAt - (now + rem)) > 200) {
-            b.expiresAt = now + rem;
-            ch = true;
-          }
-          if (stacks && b.stacks !== stacks) {
-            b.stacks = stacks;
-            ch = true;
-          }
-          if (ch) target.buffs.version++;
-          continue;
-        }
-        const sp = this.spells.find((x) => x.id === id);
-        if (!sp || rem <= 0) continue;
-        const dur = rem / 1000;
-        if (sp.kind === "buff" || sp.kind === "guard") {
-          target.buffs.add(
-            sp,
-            { duration: dur, stats: lookStats(sp, sp.buff), tint: sp.look?.tint ?? null },
-            now,
-          );
-          this.emit("buff:add", { target, spell: sp });
-        } else if (sp.kind === "status")
-          this.applyStatus(target, {
-            id: sp.id,
-            name: sp.name,
-            color: sp.color,
-            duration: dur,
-            harmful: sp.target !== "self",
-            ...sp.status,
-            ...(sp.look ? { stats: lookStats(sp, sp.status?.stats), tint: sp.look.tint } : {}),
-          });
-        else if (sp.kind === "bind")
-          this.applyStatus(target, {
-            id: sp.id,
-            name: sp.name,
-            color: sp.color,
-            duration: dur,
-            tags: ["root"],
-            harmful: true,
-          });
-      }
-      const gone = [...target.buffs.map.values()].filter(
-        (b) => !have.has(b.spell.id) && now - b.startAt > grace,
-      );
-      for (const b of gone) target.buffs.remove(b.spell.id);
-      this.emitStatusEnd(target, gone, "sync");
-      return gone.length;
-    }
-    /** 해제: filter = 태그/id 문자열 · 배열 · {tags,ids,harmful,max}. 지운 개수를 돌려줌 (정화·해제 마법용) */
-    removeStatus(target, filter) {
-      const f =
-        typeof filter === "string"
-          ? { any: [filter] }
-          : Array.isArray(filter)
-            ? { any: filter }
-            : filter || {};
-      const match = (b) => {
-        if (f.harmful != null && !!b.harmful !== f.harmful) return false;
-        if (f.any && !f.any.some((x) => b.spell.id === x || b.tags.includes(x))) return false;
-        if (f.ids && !f.ids.includes(b.spell.id)) return false;
-        if (f.tags && !f.tags.some((t) => b.tags.includes(t))) return false;
-        return true;
-      };
-      let list = [...target.buffs.map.values()].filter(match);
-      if (f.max) list = list.slice(0, f.max);
-      for (const b of list) target.buffs.remove(b.spell.id);
-      this.emitStatusEnd(target, list, "removed");
-      return list.length;
-    }
-    emitStatusEnd(target, list, reason) {
-      for (const b of list)
-        if (b.spell.kind === "status") this.emit("status:end", { target, id: b.spell.id, reason });
-    }
-    /** 주기 효과(도트/힐/마나) 처리 */
-    tickBuffs(c, now) {
-      if (!c.alive) return;
-      for (const b of c.buffs.map.values()) {
-        const t = b.tick;
-        if (!t) continue;
-        for (let n = 0; n < 10 && now >= b.nextTickAt; n++) {
-          b.nextTickAt += t.every * 1000;
-          const k = b.stacks || 1;
-          if (t.damage)
-            this.damage(c, t.damage * k, {
-              spellId: b.spell.id,
-              color: b.spell.color,
-              point: c.center(),
-            });
-          if (!c.alive) return;
-          if (t.heal) {
-            c.hp = Math.min(c.maxHp, c.hp + t.heal * k);
-            this.emit("heal", { target: c, amount: t.heal * k, source: b.spell.id });
-          }
-          if (t.mana) c.mana = Math.max(0, Math.min(c.maxMana, c.mana + t.mana * k));
-        }
-      }
-    }
-    /** 한 전투원에게 걸린 상태이상을 화면·입력 쪽이 바로 쓸 수 있는 값으로 정리 */
-    flags(c) {
-      const b = c.buffs,
-        hit = this._flc.get(c);
-      if (hit && hit.v === b.version) return hit.f;
-      const f = {
-        silenced: false,
-        rooted: false,
-        invertMove: false,
-        keyMap: {},
-        blockedKeys: new Set(),
-        keyActions: {},
-        dashAction: null,
-      };
-      let freeze = false,
-        noJump = false,
-        noDash = false,
-        lock = false;
-      for (const st of b.map.values()) {
-        for (const t of st.tags) {
-          const e = STATUS_EFFECTS[t];
-          if (!e) continue;
-          if (e.silenced) f.silenced = true;
-          if (e.invertMove) f.invertMove = true;
-          if (e.freezeMove) freeze = true;
-          if (e.noJump) noJump = true;
-          if (e.noDash) noDash = true;
-          if (e.lockFacing) lock = true;
-        }
-        if (st.tags.includes("invertSpellKeys")) Object.assign(f.keyMap, st.params.keyMap ?? {});
-        if (st.tags.includes("blockSpellKeys"))
-          for (const k of st.params.keys ?? []) f.blockedKeys.add(String(k));
-        Object.assign(f.keyActions, st.params.keyActions ?? {});
-        if (st.params.dashAction) f.dashAction = st.params.dashAction;
-      }
-      f.rooted = freeze;
-      f.canMove = !freeze;
-      f.canJump = !noJump;
-      f.canDash = !noDash;
-      f.canTurn = !lock;
-      f.canCast = !f.silenced;
-      this._flc.set(c, { v: b.version, f });
-      return f; // 캐시된 객체 — 읽기 전용
-    }
-    /** 상태이상을 입력(moveX/jumpPressed/dashPressed)에 적용 — 플레이어·AI 공통 */
-    applyInputFlags(c, inp) {
-      const f = this.flags(c);
-      if (f.invertMove) inp.moveX = -inp.moveX;
-      if (!f.canMove) inp.moveX = 0;
-      if (!f.canDash) inp.dashPressed = false;
-      if (!f.canJump) inp.jumpPressed = false;
-      return inp;
-    }
-    /** 마법 키 치환(입력 반전 등) */
-    mapSpellKey(c, key) {
-      return this.flags(c).keyMap[key] ?? key;
-    }
-
-    /* ───── 소환물 ───── */
-    /** 이 캐스터의 살아 있는 골렘 (심판자) */
-    golemOf(c) {
-      return this.entities.find((e) => e.alive && e.type === "golem" && e.owner === c.id) ?? null;
-    }
-    /** 이 캐스터의 골렘이 지금 점프할 수 있는지 (살아 있고 땅에 있음) */
-    golemCanJump(c) {
-      const g = this.golemOf(c);
-      return !!g && g.onGround !== false;
-    }
-    /** 골렘 점프: 땅에 있을 때만. remote=true 면 상대 화면의 재현이므로 다시 알리지 않음 */
-    golemJump(c, now, remote = false) {
-      const g = this.golemOf(c);
-      if (!g || g.onGround === false) return []; // 공중이면 무시 (아직 한 번도 돌지 않은 골렘은 땅에 있는 것으로 봄)
-      this.now = now;
-      g.onGround = false;
-      g.vy = -(g.params.jumpVelocity ?? 800);
-      g.anim = "jump";
-      g.animAt = now;
-      if (!remote) this.emit("act:remote", { caster: c, action: "golemJump", fxOnly: true, dir: 0 });
-      return [{ type: "action", key: "golemJump" }];
-    }
-
-    spawnEntity(o) {
-      const e = new Entity({ ...o, id: this.nextId++, bornAt: this.now });
-      this.entities.push(e);
-      this.emit("entity:spawn", { entity: e });
-      return e;
-    }
-    killEntity(e, reason = "killed") {
-      if (!e.alive) return;
-      e.alive = false;
-      this.emitStatusEnd(e, e.buffs.clear(), "down");
-      this.emit("entity:die", { entity: e, reason });
-    }
-
-    /* ───── 마법 키 입력 (서버 기준) ─────
-     * 클라이언트는 눌린 키와 조준 정보만 보냅니다. aim 은 객체이거나 시전 시점에 호출되는 함수.
-     * 반환: 발생한 입력 이벤트 목록 (같은 내용이 'input' 이벤트로도 발행됨) */
-    pressSpellKey(c, rawKey, now, aim) {
-      this.now = now;
-      if (!c.alive || !c.input) return [];
-      if (now < c.spellLockUntil) {
-        const e = { type: "locked" };
-        this.emit("input", { ...e, caster: c });
-        return [e];
-      }
-      // 입력 표시가 비어 있고 골렘이 땅에 있을 때의 1 키는 골렘 점프. 입력 중(예: 4 다음의 1)이거나 골렘이 공중이면 마법 입력으로 씀
-      if (this.mapSpellKey(c, rawKey) === "1" && !c.input.active && this.golemCanJump(c))
-        return this.golemJump(c, now);
-      const act = this.flags(c).keyActions[String(rawKey)];
-      if (act) return this.performAction(c, act, now);
-      const key = this.mapSpellKey(c, rawKey);
-      if (this.flags(c).blockedKeys.has(key)) {
-        const e = { type: "blocked", key };
-        this.emit("input", { ...e, caster: c });
-        return [e];
-      }
-      const evs = c.input.press(key, now);
-      this.handleInputEvents(c, evs, now, aim);
-      return evs;
-    }
-    handleInputEvents(c, evs, now, aim) {
-      for (let e of evs) {
-        if (e.type === "cancel") {
-          const loss = this.takeMana(c, this.rules.cancelMana);
-          e = { ...e, loss, strong: e.buffer[0] === "4", progress: e.buffer.length };
-          this.emit("cancel:penalty", { caster: c, loss, strong: e.strong, progress: e.progress });
-        } else if (e.type === "error" || e.type === "timeout") this.applyFailPenalty(c, now);
-        this.emit("input", { ...e, caster: c });
-        if (e.type === "cast")
-          this.cast(c, e.spell, (typeof aim === "function" ? aim() : aim) ?? this.defaultAim(c));
-      }
-    }
-    /** 입력 실패(오타·시간 초과) 페널티: 마나 감소 + 일정 시간 키 입력 불가·이동 제한 */
-    applyFailPenalty(c, now) {
-      const loss = this.takeMana(c, this.rules.failMana),
-        lockMs = this.rules.failLockMs;
-      c.spellLockUntil = now + lockMs;
-      c.spellLockTotal = lockMs;
-      c.recoverUntil = now + lockMs;
-      this.applySlow(c, lockMs / 1000); // 이동 감속은 둔화 상태이상으로 (배율 SLOW_STATUS.mult 그대로)
-      this.emit("fail:penalty", { caster: c, loss, lockMs, until: c.spellLockUntil });
-    }
-    takeMana(c, base) {
-      const loss = Math.round(Math.min(c.mana, base * this.costMult()));
-      c.spendMana(loss);
-      return loss;
-    }
-    /** 조준 정보를 못 받았을 때: 바라보는 방향 수평 */
-    defaultAim(c) {
-      const o = c.center(),
-        dir = { x: c.facing >= 0 ? 1 : -1, y: 0 };
-      return { origin: { x: o.x, y: o.y }, dir, angle: dir.x > 0 ? 0 : Math.PI };
-    }
-
     /* ───── 상태 스냅샷 (JSON 직렬화 가능. 멀티플레이 동기화·재접속용) ───── */
     snapshot() {
       const r = (n) => Math.round(n * 100) / 100;
@@ -6338,7 +5707,675 @@ const SIMCORE = (() => {
         })),
       };
     }
-
+    /* ───── 틱 ───── */
+    step(dt, now) {
+      this.now = now;
+      for (const c of this.combatants) {
+        if (c.tornadoLiftUntil != null && now >= c.tornadoLiftUntil) {
+          c.tornadoLift = null; // 토네이도 띄움 시간이 끝나면 착지
+          c.tornadoLiftUntil = null;
+        }
+        this.refreshSlow(c);
+        this.tickBuffs(c, now); // 마지막 틱이 만료 시각과 겹치면 만료 전에 처리
+        this.emitStatusEnd(c, c.buffs.update(now), "expire");
+        if (c.alive && c.manaRegen) c.mana = Math.min(c.maxMana, c.mana + c.manaRegen * dt);
+        if (c.alive && c.input) this.handleInputEvents(c, c.input.update(now), now); // 입력 제한시간 초과 판정
+      }
+      for (const e of this.entities) {
+        if (!e.alive) continue;
+        this.emitStatusEnd(e, e.buffs.update(now), "expire");
+        if (now >= e.expiresAt) this.killEntity(e, "expire");
+        else if (e.despawnOnOwnerDeath && e.ownerRef && !e.ownerRef.alive)
+          this.killEntity(e, "owner");
+        else ENTITY_TYPES[e.type]?.step?.(this, e, dt, now);
+      }
+      this.entities = this.entities.filter((e) => e.alive);
+      for (const p of this.projectiles) this.stepProjectile(p, dt);
+      this.projectiles = this.projectiles.filter((p) => p.alive);
+      for (const a of this.areas) if (!a.done && now - a.bornAt >= a.delay) this.explodeArea(a);
+      this.areas = this.areas.filter((a) => !a.done);
+      for (const v of this.volleys)
+        if (!v.done && (now - v.bornAt >= v.delay || !v.caster.alive)) this.launchVolley(v);
+      this.volleys = this.volleys.filter((v) => !v.done);
+      for (const b of this.beams) {
+        if (b.done) continue;
+        if (!b.caster.alive) {
+          b.done = true;
+          this.emit("beam:cancel", { beam: b });
+        } else if (now - b.bornAt >= b.delay) {
+          b.done = true;
+          this.fireBeam(b);
+        }
+      }
+      this.beams = this.beams.filter((b) => !b.done);
+      this.stepWorld(dt, now); // 안개·가시벽·장벽 등 지속 오브젝트 (WORLD_KINDS)
+    }
+  }
+  Object.assign(Sim.prototype, {
+    add(c) {
+      if (this.spells.length && !c.input) {
+        c.input = new SpellInput(this.spells, this.rules);
+        c.input.owner = c;
+      }
+      this.combatants.push(c);
+      return c;
+    },
+    enemiesOf(team) {
+      return this.combatants.filter((c) => c.alive && c.team !== team);
+    },
+    /** 공격이 맞을 수 있는 모든 대상: 상대 전투원 + 상대 소환물 (자동 조준은 전투원만 쓰므로 enemiesOf/visibleEnemiesOf 를 그대로 사용) */
+    targetsOf(team) {
+      return [
+        ...this.enemiesOf(team),
+        ...this.entities.filter((e) => e.alive && e.targetable && e.team !== team),
+      ];
+    },
+    /** c 가 자기 팀의 안개 안에 있는가 (= 상대에게 모습이 가려진 상태) */
+    isCloaked(c) {
+      if (!c.alive) return false;
+      const p = c.center();
+      return this.fogs.some(
+        (f) =>
+          f.active &&
+          f.team === c.team &&
+          p.x >= f.x - f.w / 2 &&
+          p.x <= f.x + f.w / 2 &&
+          p.y >= f.bottom - f.h &&
+          p.y <= f.bottom,
+      );
+    },
+    /** viewerTeam 의 시점에서 c 가 가려져 있는가 (화면 표시·자동 조준에서 제외할 때 사용) */
+    /** 자동 조준 대상: 안개 속에 숨은 상대는 제외 */
+    visibleEnemiesOf(team) {
+      return this.enemiesOf(team).filter((c) => !this.isCloaked(c));
+    },
+    isInvulnerable(c) {
+      if (this.now < c.invulnUntil) return true;
+      if (c.buffs.hasTag("invulnerable")) return true;
+      for (const b of c.buffs.map.values()) if (b.spell.kind === "guard") return true;
+      return false;
+    },
+    /* ───── 시전 ───── */
+    costMult() {
+      return this.mods.manaCostMultiplier ? this.mods.manaCostMultiplier() : 1;
+    },
+    cooldownMult() {
+      return this.mods.cooldownMultiplier ? this.mods.cooldownMultiplier() : 1;
+    },
+    effectiveCost(spell) {
+      return spell.manaCost * this.costMult();
+    },
+    canAfford(c, spell) {
+      return c.mana >= this.effectiveCost(spell);
+    },
+    cooldownOf(c, spell, now = this.now) {
+      const end = c.cooldownEnd.get(spell.cdGroup ?? spell.id) ?? 0;
+      return { remaining: Math.max(0, end - now), total: spell.cooldown * 1000 };
+    },
+    clearCooldowns(c) {
+      c.cooldownEnd.clear();
+    },
+    /* ───── 피해 ───── */
+    damage(t, amount, info = {}) {
+      if (t.remote) return 0; // 결투: 네트워크 상대 캐릭터의 피해는 상대 화면(맞는 쪽)이 판정해 알려 줌
+      if (!t.alive || amount <= 0) return 0;
+      const base = {
+        target: t,
+        spellId: info.spellId,
+        point: info.point,
+        dirX: info.dirX,
+        color: info.color,
+        reflected: !!info.reflected,
+      };
+      if (this.isInvulnerable(t)) {
+        this.emit("damage", { ...base, amount: 0, blocked: "invuln" });
+        return 0;
+      }
+      let rest = amount;
+      if (t.shield && t.shield.hp > 0) {
+        const ab = Math.min(t.shield.hp, rest);
+        t.shield.hp -= ab;
+        rest -= ab;
+        this.emit("shield:hit", { target: t, point: info.point });
+        this.emit("damage", {
+          ...base,
+          amount: 0,
+          absorbed: ab,
+          shieldLeft: Math.round(t.shield.hp),
+        });
+        if (t.shield.hp <= 0) this.breakShield(t);
+        if (rest <= 0) return 0;
+      }
+      const hold = this.mods.holdHp ? this.mods.holdHp(t) : false;
+      let dealt;
+      if (t.roundDamage) {
+        dealt = Math.min(t.hp, Math.round(rest));
+        t.hp -= dealt;
+        t.totalDamage += dealt;
+      } else {
+        dealt = rest;
+        if (!hold) t.hp = Math.max(0, t.hp - rest);
+      }
+      this.emit("damage", {
+        ...base,
+        amount: t.roundDamage ? dealt : Math.round(dealt),
+        hpLeft: Math.round(t.hp),
+        maxHp: t.maxHp,
+      });
+      if (t.hp <= 0) this.kill(t);
+      return dealt;
+    },
+    kill(t) {
+      if (t.isEntity) return this.killEntity(t, "killed");
+      t.alive = false;
+      this.emitStatusEnd(t, t.buffs.clear(), "down");
+      t.shield = null;
+      t.input?.reset();
+      this.emit("down", { target: t });
+    },
+    revive(t) {
+      t.alive = true;
+      t.restore();
+      t.input?.reset();
+      this.emit("revive", { target: t });
+    },
+    /* ───── 상태이상 ───── */
+    /** 상태이상 부여: st = {id,name,color,duration(초),tags,params,stats,source}. 같은 id 는 갱신(지속시간 초기화) */
+    /** 둔화를 seconds 초 동안 건다. 이미 걸려 있으면 새로 쌓지 않고 남은 시간만 더 긴 값으로 맞춤 */
+    applySlow(target, seconds, mult = SLOW_STATUS.mult) {
+      (target.slows ??= []).push({ mult, until: this.now + seconds * 1000 });
+      this.refreshSlow(target);
+    },
+    /** 둔화 목록에서 시간이 남은 것 중 가장 센(배율이 가장 낮은) 것을 골라 상태이상에 반영. 같은 세기면 더 오래 남은 쪽 */
+    refreshSlow(target) {
+      const now = this.now;
+      const list = (target.slows ??= []).filter((s) => s.until > now);
+      target.slows = list;
+      const buff = target.buffs.map.get(SLOW_STATUS.id);
+      if (!list.length) {
+        if (buff) buff.expiresAt = now; // 다음 buffs.update 에서 정상 만료 처리(status:end)
+        return;
+      }
+      let best = list[0];
+      for (const s of list)
+        if (s.mult < best.mult || (s.mult === best.mult && s.until > best.until)) best = s;
+      if (buff) {
+        buff.stats.moveSpeedMult = best.mult;
+        buff.expiresAt = best.until;
+        target.buffs.version++;
+        return;
+      }
+      this.applyStatus(target, {
+        id: SLOW_STATUS.id,
+        name: SLOW_STATUS.name,
+        label: SLOW_STATUS.name,
+        color: SLOW_STATUS.color,
+        duration: (best.until - now) / 1000,
+        harmful: true,
+        stats: { moveSpeedMult: best.mult },
+      });
+    },
+    applyStatus(target, st) {
+      if (!target.alive) return null;
+      const tags = st.tags ?? [];
+      if (target.buffs.isImmune(tags)) {
+        this.emit("status:resist", {
+          target,
+          status: { id: st.id, name: st.name ?? st.id, color: st.color ?? 0xffffff, tags },
+        });
+        return null;
+      }
+      const spell = {
+        id: st.id,
+        name: st.name ?? st.id,
+        color: st.color ?? 0xffffff,
+        kind: "status",
+      };
+      const e = target.buffs.add(
+        spell,
+        {
+          duration: st.duration,
+          stats: st.stats,
+          tags: st.tags,
+          params: st.params,
+          source: st.source ?? null,
+          stacking: st.stacking,
+          maxStacks: st.maxStacks,
+          tick: st.tick ?? null,
+          harmful: !!st.harmful,
+          immune: st.immune ?? null,
+          tint: st.tint ?? null,
+        },
+        this.now,
+      );
+      if (!e) return null;
+      const label = st.label ?? (tags.includes("root") ? "속박" : null);
+      const status = {
+        id: spell.id,
+        name: spell.name,
+        label,
+        color: spell.color,
+        duration: st.duration,
+        tags,
+        params: st.params ?? {},
+        source: st.source ?? null,
+        stacks: e.stacks,
+      };
+      this.emit("status:add", { target, status });
+      return status;
+    },
+    /** 상대(원격) 전투원의 상태를 소유자가 보낸 목록 [[id,남은ms,중첩]] 에 맞춤 — 시전 재현만으로는 어긋날 수 있는 버프·상태이상을 바로잡는 안전망.
+     *  없는 것은 마법 데이터로 만들어 추가, 남은 시간·중첩 차이는 보정, 목록에 없는 것은 걸린 지 grace(ms) 지난 뒤 제거 */
+    syncBuffs(target, list, now, grace = 500) {
+      const have = new Set();
+      for (const [id, rem, stacks] of list || []) {
+        have.add(id);
+        const b = target.buffs.map.get(id);
+        if (b) {
+          let ch = false;
+          if (Math.abs(b.expiresAt - (now + rem)) > 200) {
+            b.expiresAt = now + rem;
+            ch = true;
+          }
+          if (stacks && b.stacks !== stacks) {
+            b.stacks = stacks;
+            ch = true;
+          }
+          if (ch) target.buffs.version++;
+          continue;
+        }
+        const sp = this.spells.find((x) => x.id === id);
+        if (!sp || rem <= 0) continue;
+        const dur = rem / 1000;
+        if (sp.kind === "buff" || sp.kind === "guard") {
+          target.buffs.add(
+            sp,
+            { duration: dur, stats: lookStats(sp, sp.buff), tint: sp.look?.tint ?? null },
+            now,
+          );
+          this.emit("buff:add", { target, spell: sp });
+        } else if (sp.kind === "status")
+          this.applyStatus(target, {
+            id: sp.id,
+            name: sp.name,
+            color: sp.color,
+            duration: dur,
+            harmful: sp.target !== "self",
+            ...sp.status,
+            ...(sp.look ? { stats: lookStats(sp, sp.status?.stats), tint: sp.look.tint } : {}),
+          });
+        else if (sp.kind === "bind")
+          this.applyStatus(target, {
+            id: sp.id,
+            name: sp.name,
+            color: sp.color,
+            duration: dur,
+            tags: ["root"],
+            harmful: true,
+          });
+      }
+      const gone = [...target.buffs.map.values()].filter(
+        (b) => !have.has(b.spell.id) && now - b.startAt > grace,
+      );
+      for (const b of gone) target.buffs.remove(b.spell.id);
+      this.emitStatusEnd(target, gone, "sync");
+      return gone.length;
+    },
+    /** 해제: filter = 태그/id 문자열 · 배열 · {tags,ids,harmful,max}. 지운 개수를 돌려줌 (정화·해제 마법용) */
+    removeStatus(target, filter) {
+      const f =
+        typeof filter === "string"
+          ? { any: [filter] }
+          : Array.isArray(filter)
+            ? { any: filter }
+            : filter || {};
+      const match = (b) => {
+        if (f.harmful != null && !!b.harmful !== f.harmful) return false;
+        if (f.any && !f.any.some((x) => b.spell.id === x || b.tags.includes(x))) return false;
+        if (f.ids && !f.ids.includes(b.spell.id)) return false;
+        if (f.tags && !f.tags.some((t) => b.tags.includes(t))) return false;
+        return true;
+      };
+      let list = [...target.buffs.map.values()].filter(match);
+      if (f.max) list = list.slice(0, f.max);
+      for (const b of list) target.buffs.remove(b.spell.id);
+      this.emitStatusEnd(target, list, "removed");
+      return list.length;
+    },
+    emitStatusEnd(target, list, reason) {
+      for (const b of list)
+        if (b.spell.kind === "status") this.emit("status:end", { target, id: b.spell.id, reason });
+    },
+    /** 주기 효과(도트/힐/마나) 처리 */
+    tickBuffs(c, now) {
+      if (!c.alive) return;
+      for (const b of c.buffs.map.values()) {
+        const t = b.tick;
+        if (!t) continue;
+        for (let n = 0; n < 10 && now >= b.nextTickAt; n++) {
+          b.nextTickAt += t.every * 1000;
+          const k = b.stacks || 1;
+          if (t.damage)
+            this.damage(c, t.damage * k, {
+              spellId: b.spell.id,
+              color: b.spell.color,
+              point: c.center(),
+            });
+          if (!c.alive) return;
+          if (t.heal) {
+            c.hp = Math.min(c.maxHp, c.hp + t.heal * k);
+            this.emit("heal", { target: c, amount: t.heal * k, source: b.spell.id });
+          }
+          if (t.mana) c.mana = Math.max(0, Math.min(c.maxMana, c.mana + t.mana * k));
+        }
+      }
+    },
+    /** 한 전투원에게 걸린 상태이상을 화면·입력 쪽이 바로 쓸 수 있는 값으로 정리 */
+    flags(c) {
+      const b = c.buffs,
+        hit = this._flc.get(c);
+      if (hit && hit.v === b.version) return hit.f;
+      const f = {
+        silenced: false,
+        rooted: false,
+        invertMove: false,
+        keyMap: {},
+        blockedKeys: new Set(),
+        keyActions: {},
+        dashAction: null,
+      };
+      let freeze = false,
+        noJump = false,
+        noDash = false,
+        lock = false;
+      for (const st of b.map.values()) {
+        for (const t of st.tags) {
+          const e = STATUS_EFFECTS[t];
+          if (!e) continue;
+          if (e.silenced) f.silenced = true;
+          if (e.invertMove) f.invertMove = true;
+          if (e.freezeMove) freeze = true;
+          if (e.noJump) noJump = true;
+          if (e.noDash) noDash = true;
+          if (e.lockFacing) lock = true;
+        }
+        if (st.tags.includes("invertSpellKeys")) Object.assign(f.keyMap, st.params.keyMap ?? {});
+        if (st.tags.includes("blockSpellKeys"))
+          for (const k of st.params.keys ?? []) f.blockedKeys.add(String(k));
+        Object.assign(f.keyActions, st.params.keyActions ?? {});
+        if (st.params.dashAction) f.dashAction = st.params.dashAction;
+      }
+      f.rooted = freeze;
+      f.canMove = !freeze;
+      f.canJump = !noJump;
+      f.canDash = !noDash;
+      f.canTurn = !lock;
+      f.canCast = !f.silenced;
+      this._flc.set(c, { v: b.version, f });
+      return f; // 캐시된 객체 — 읽기 전용
+    },
+    /** 상태이상을 입력(moveX/jumpPressed/dashPressed)에 적용 — 플레이어·AI 공통 */
+    applyInputFlags(c, inp) {
+      const f = this.flags(c);
+      if (f.invertMove) inp.moveX = -inp.moveX;
+      if (!f.canMove) inp.moveX = 0;
+      if (!f.canDash) inp.dashPressed = false;
+      if (!f.canJump) inp.jumpPressed = false;
+      return inp;
+    },
+    /** 마법 키 치환(입력 반전 등) */
+    mapSpellKey(c, key) {
+      return this.flags(c).keyMap[key] ?? key;
+    },
+    /* ───── 소환물 ───── */
+    /** 이 캐스터의 살아 있는 골렘 (심판자) */
+    golemOf(c) {
+      return this.entities.find((e) => e.alive && e.type === "golem" && e.owner === c.id) ?? null;
+    },
+    /** 이 캐스터의 골렘이 지금 점프할 수 있는지 (살아 있고 땅에 있음) */
+    golemCanJump(c) {
+      const g = this.golemOf(c);
+      return !!g && g.onGround !== false;
+    },
+    /** 골렘 점프: 땅에 있을 때만. remote=true 면 상대 화면의 재현이므로 다시 알리지 않음 */
+    golemJump(c, now, remote = false) {
+      const g = this.golemOf(c);
+      if (!g || g.onGround === false) return []; // 공중이면 무시 (아직 한 번도 돌지 않은 골렘은 땅에 있는 것으로 봄)
+      this.now = now;
+      g.onGround = false;
+      g.vy = -(g.params.jumpVelocity ?? 800);
+      g.anim = "jump";
+      g.animAt = now;
+      if (!remote) this.emit("act:remote", { caster: c, action: "golemJump", fxOnly: true, dir: 0 });
+      return [{ type: "action", key: "golemJump" }];
+    },
+    spawnEntity(o) {
+      const e = new Entity({ ...o, id: this.nextId++, bornAt: this.now });
+      this.entities.push(e);
+      this.emit("entity:spawn", { entity: e });
+      return e;
+    },
+    killEntity(e, reason = "killed") {
+      if (!e.alive) return;
+      e.alive = false;
+      this.emitStatusEnd(e, e.buffs.clear(), "down");
+      this.emit("entity:die", { entity: e, reason });
+    },
+    /* ───── 마법 키 입력 (서버 기준) ─────
+     * 클라이언트는 눌린 키와 조준 정보만 보냅니다. aim 은 객체이거나 시전 시점에 호출되는 함수.
+     * 반환: 발생한 입력 이벤트 목록 (같은 내용이 'input' 이벤트로도 발행됨) */
+    pressSpellKey(c, rawKey, now, aim) {
+      this.now = now;
+      if (!c.alive || !c.input) return [];
+      if (now < c.spellLockUntil) {
+        const e = { type: "locked" };
+        this.emit("input", { ...e, caster: c });
+        return [e];
+      }
+      // 입력 표시가 비어 있고 골렘이 땅에 있을 때의 1 키는 골렘 점프. 입력 중(예: 4 다음의 1)이거나 골렘이 공중이면 마법 입력으로 씀
+      if (this.mapSpellKey(c, rawKey) === "1" && !c.input.active && this.golemCanJump(c))
+        return this.golemJump(c, now);
+      const act = this.flags(c).keyActions[String(rawKey)];
+      if (act) return this.performAction(c, act, now);
+      const key = this.mapSpellKey(c, rawKey);
+      if (this.flags(c).blockedKeys.has(key)) {
+        const e = { type: "blocked", key };
+        this.emit("input", { ...e, caster: c });
+        return [e];
+      }
+      const evs = c.input.press(key, now);
+      this.handleInputEvents(c, evs, now, aim);
+      return evs;
+    },
+    handleInputEvents(c, evs, now, aim) {
+      for (let e of evs) {
+        if (e.type === "cancel") {
+          const loss = this.takeMana(c, this.rules.cancelMana);
+          e = { ...e, loss, strong: e.buffer[0] === "4", progress: e.buffer.length };
+          this.emit("cancel:penalty", { caster: c, loss, strong: e.strong, progress: e.progress });
+        } else if (e.type === "error" || e.type === "timeout") this.applyFailPenalty(c, now);
+        this.emit("input", { ...e, caster: c });
+        if (e.type === "cast")
+          this.cast(c, e.spell, (typeof aim === "function" ? aim() : aim) ?? this.defaultAim(c));
+      }
+    },
+    /** 입력 실패(오타·시간 초과) 페널티: 마나 감소 + 일정 시간 키 입력 불가·이동 제한 */
+    applyFailPenalty(c, now) {
+      const loss = this.takeMana(c, this.rules.failMana),
+        lockMs = this.rules.failLockMs;
+      c.spellLockUntil = now + lockMs;
+      c.spellLockTotal = lockMs;
+      c.recoverUntil = now + lockMs;
+      this.applySlow(c, lockMs / 1000); // 이동 감속은 둔화 상태이상으로 (배율 SLOW_STATUS.mult 그대로)
+      this.emit("fail:penalty", { caster: c, loss, lockMs, until: c.spellLockUntil });
+    },
+    takeMana(c, base) {
+      const loss = Math.round(Math.min(c.mana, base * this.costMult()));
+      c.spendMana(loss);
+      return loss;
+    },
+    /** 조준 정보를 못 받았을 때: 바라보는 방향 수평 */
+    defaultAim(c) {
+      const o = c.center(),
+        dir = { x: c.facing >= 0 ? 1 : -1, y: 0 };
+      return { origin: { x: o.x, y: o.y }, dir, angle: dir.x > 0 ? 0 : Math.PI };
+    },
+  });
+  Object.assign(Sim.prototype, {
+    /** 번개 계열(hitscan) 범위: 시전자의 현재 몸 위치 + 시전 때의 지팡이 오프셋에서 고정된 방향으로 */
+    beamLine(beam) {
+      const c = beam.caster.center(),
+        a = { x: c.x + beam.offset.x, y: c.y + beam.offset.y },
+        d = beam.dir;
+      let b = { x: a.x + d.x * beam.spell.range, y: a.y + d.y * beam.spell.range };
+      if (b.y > this.groundY && d.y > 0) {
+        const k = (this.groundY - a.y) / (b.y - a.y);
+        b = { x: a.x + (b.x - a.x) * k, y: this.groundY };
+      }
+      return { a, b };
+    },
+    /** 자연의 속박: 시전자의 현재 몸 중심에서 반지름(키×radiusMul) 안의 상대에게 피해 + 속박(root) */
+    fireBind(beam) {
+      const { caster, spell, damage } = beam,
+        c = caster.center(),
+        radius = caster.hitH * spell.radiusMul;
+      this.emit("bind", { caster, spell, x: c.x, y: c.y, radius });
+      for (const t of this.targetsOf(caster.team)) {
+        if (distPointRect(c.x, c.y, t.hitRect()) > radius) continue;
+        const inv = this.isInvulnerable(t);
+        this.damage(t, damage, { spellId: spell.id, color: spell.color, point: t.center() });
+        if (!inv && t.alive)
+          this.applyStatus(t, {
+            id: spell.id,
+            name: spell.name,
+            color: spell.color,
+            duration: spell.rootDuration,
+            tags: ["root"],
+            source: caster.id,
+          });
+        this.emit("bind:hit", { target: t, spell });
+      }
+    },
+    fireBeam(beam) {
+      if (beam.spell.kind === "bind") return this.fireBind(beam);
+      const { caster, spell, damage, dir } = beam,
+        { a, b } = this.beamLine(beam);
+      this.emit("hitscan", { caster, spell, from: a, to: b, dirX: dir.x });
+      for (const t of this.targetsOf(caster.team)) {
+        if (segRect(a.x, a.y, b.x, b.y, t.hitRect(), spell.width / 2) === null) continue;
+        this.damage(t, damage, {
+          spellId: spell.id,
+          color: spell.color,
+          point: t.center(),
+          dirX: dir.x,
+        });
+        this.emit("hitscan:hit", { target: t, spell });
+      }
+    },
+    cast(c, spell, aim) {
+      const fail = (reason, extra = {}) => {
+        const r = { ok: false, reason, spell, caster: c, ...extra };
+        this.emit("cast:fail", r);
+        return r;
+      };
+      if (!c.alive) return fail("dead");
+      if (!this.flags(c).canCast) return fail("silenced");
+      const cd = this.cooldownOf(c, spell);
+      if (cd.remaining > 0) return fail("cooldown", { remaining: cd.remaining });
+      const cost = this.effectiveCost(spell);
+      if (c.mana < cost) return fail("mana", { need: Math.ceil(cost), have: Math.floor(c.mana) });
+      c.spendMana(cost);
+      c.cooldownEnd.set(
+        spell.cdGroup ?? spell.id,
+        this.now + spell.cooldown * 1000 * this.cooldownMult(),
+      );
+      const thief = this.tryIntercept(c, spell.combo?.[0], spell); // 상대의 마법 간파에 걸렸는지 (마나·쿨타임은 이미 소모됨)
+      if (thief) return this.castStolen(c, thief, spell, cost);
+      const mult = c.buffs.stats.damageMult;
+      const empowered = spell.category === "attack" && mult > 1;
+      const damage = spell.category === "attack" ? Math.round(spell.damage * mult) : 0;
+      const ctx = { caster: c, spell, aim, damage, empowered };
+      KIND_HANDLERS[spell.kind](this, ctx);
+      this.emit("cast", { caster: c, spell, cost: Math.round(cost), damage, empowered, aim });
+      return { ok: true, ctx };
+    },
+    /* ───── 마법 간파 ─────
+     * source(마법을 쓰는 쪽: 전투원 또는 소환물)가 key('1'|'2'|'3' = 마법 첫 키)로 시작하는 마법을 발동하려 할 때,
+     * 상대에게 같은 속성의 spellSteal 상태가 있으면 그 상태를 소모하고 간파한 전투원(thief)을 돌려줍니다. 없으면 null.
+     * 고위 마법(4로 시작)은 대상이 아님. 소환물 공격처럼 cast() 를 거치지 않는 공격도 이 함수를 직접 호출해 간파를 지원 */
+    tryIntercept(source, key, spell = null) {
+      if (typeof key !== "string" || key.length !== 1 || !"123".includes(key)) return null;
+      for (const t of this.enemiesOf(source.team)) {
+        for (const b of t.buffs.withTag("spellSteal")) {
+          if (b.params.attr !== key) continue;
+          t.buffs.remove(b.spell.id);
+          this.emitStatusEnd(t, [b], "used");
+          this.emit("spell:stolen", { source, thief: t, spell, attr: key });
+          return t;
+        }
+      }
+      return null;
+    },
+    /** 결투: 네트워크로 받은 상대의 시전을 그대로 재현 (마나·쿨타임은 상대 쪽에서 이미 처리).
+     *  countered: 시전자 쪽 판정에서 간파당했는지 — 간파당했으면 내(=c 의 상대) 간파 상태를 소모하고 내가 대신 발동 */
+    castRemote(c, spell, aim, { damage = 0, empowered = false, countered = false } = {}) {
+      if (!c.alive) return null;
+      if (countered) {
+        const thief = this.enemiesOf(c.team)[0];
+        if (!thief) return null;
+        const key = spell.combo?.[0],
+          b = thief.buffs.withTag("spellSteal").find((x) => x.params.attr === key);
+        if (b) {
+          thief.buffs.remove(b.spell.id);
+          this.emitStatusEnd(thief, [b], "used");
+        }
+        this.emit("spell:stolen", { source: c, thief, spell, attr: key });
+        return this.castStolen(c, thief, spell, 0);
+      }
+      KIND_HANDLERS[spell.kind](this, { caster: c, spell, aim, damage, empowered });
+      this.emit("cast", { caster: c, spell, cost: 0, damage, empowered, aim, remote: true });
+      return { ok: true };
+    },
+    /** 간파된 마법: 원래 시전자는 효과 없이 마나·쿨타임만 잃고, 간파한 쪽이 (마나·쿨타임 없이) 상대를 향해 그 마법을 발동. 다시 간파되지는 않음 */
+    castStolen(c, thief, spell, cost) {
+      this.emit("cast:countered", { caster: c, thief, spell, cost: Math.round(cost) });
+      const aim = this.stealAim(thief, c);
+      const mult = thief.buffs.stats.damageMult,
+        empowered = spell.category === "attack" && mult > 1;
+      const damage = spell.category === "attack" ? Math.round(spell.damage * mult) : 0;
+      KIND_HANDLERS[spell.kind](this, { caster: thief, spell, aim, damage, empowered });
+      this.emit("cast", {
+        caster: thief,
+        spell,
+        cost: 0,
+        damage,
+        empowered,
+        aim,
+        stolen: true,
+        from: c,
+      });
+      return { ok: true, countered: true, thief };
+    },
+    /** 간파한 쪽의 몸 중심에서 원래 시전자 방향으로 향하는 조준 (화면 정보는 간파자 기준 1280×720 근사) */
+    stealAim(thief, src) {
+      const o = thief.center(),
+        s = src.center(),
+        d = Math.hypot(s.x - o.x, s.y - o.y) || 1,
+        dir = { x: (s.x - o.x) / d, y: (s.y - o.y) / d };
+      return {
+        origin: { x: o.x, y: o.y },
+        dir,
+        angle: Math.atan2(dir.y, dir.x),
+        view: {
+          left: thief.x - 640,
+          right: thief.x + 640,
+          top: thief.y - 560,
+          bottom: thief.y + 160,
+        },
+      };
+    },
+  });
+  Object.assign(Sim.prototype, {
     activateShield(c, spell) {
       const sh = { id: spell.id, hp: spell.absorb, max: spell.absorb, color: spell.color };
       c.shield = sh;
@@ -6355,12 +6392,11 @@ const SIMCORE = (() => {
         this.now,
       );
       this.emit("shield:start", { target: c });
-    }
+    },
     breakShield(c) {
       this.emit("shield:break", { target: c });
       c.buffs.remove(c.shield.id);
-    }
-
+    },
     /* ───── 발사체 ───── */
     spawnProjectile(o) {
       const p = {
@@ -6392,15 +6428,14 @@ const SIMCORE = (() => {
       if (p.tornado) this.emit("tornado:start", { tornado: p }); // 토네이도 그림은 기존 TornadoView 가 그림
       this.emit("projectile:spawn", { proj: p });
       return p;
-    }
+    },
     killProjectile(p) {
       if (p.alive) {
         p.alive = false;
         if (p.tornado) this.emit("tornado:end", { tornado: p });
         this.emit("projectile:end", { proj: p });
       }
-    }
-
+    },
     stepProjectile(p, dt) {
       if (!p.alive) return;
       if (p.tornado) {
@@ -6492,7 +6527,7 @@ const SIMCORE = (() => {
         this.emit("projectile:fizzle", { proj: p });
         this.killProjectile(p);
       }
-    }
+    },
     reflectProjectile(p, b, hx, hy, nx, ny) {
       p.reflected = true;
       p.team = b.team;
@@ -6509,8 +6544,7 @@ const SIMCORE = (() => {
       b.reflections++;
       this.emit("projectile:reflect", { proj: p, barrier: b, x: hx, y: hy });
       this.emit("barrier:reflect", { barrier: b, proj: p, x: hx, y: hy });
-    }
-
+    },
     launchVolley(v) {
       v.done = true;
       const c = v.caster;
@@ -6551,13 +6585,14 @@ const SIMCORE = (() => {
         });
       }
       this.emit("volley:launch", { volley: v });
-    }
-
+    },
+  });
+  Object.assign(Sim.prototype, {
     endFog(f) {
       if (!f.active) return;
       f.active = false;
       this.emit("fog:end", { fog: f });
-    }
+    },
     /** 안개 피해: tick 초마다 누적 dps 의 정수 부분을 적용 (초당 평균 dps, 정수 피해 유지) */
     stepFog(f, dt) {
       const r = f.getRect();
@@ -6579,15 +6614,14 @@ const SIMCORE = (() => {
         }
         f.acc.set(t, st);
       }
-    }
-
+    },
     /* ───── 지속 월드 오브젝트 공통 처리 (WORLD_KINDS 표 참고) ───── */
     spawnWorldObject(kind, o) {
       const k = WORLD_KINDS[kind];
       this[k.list].push(o);
       this.emit(k.startEvent, { [kind]: o });
       return o;
-    }
+    },
     /** 매 틱: 만료 종료 / 갱신 / 끝난 오브젝트 정리 */
     stepWorld(dt, now) {
       for (const k of Object.values(WORLD_KINDS)) {
@@ -6598,7 +6632,7 @@ const SIMCORE = (() => {
           }
         this[k.list] = this[k.list].filter((o) => o.active);
       }
-    }
+    },
     /** 이동('move') 또는 발사체('projectile')를 막는 월드 오브젝트 (blocksMove / blocksProjectiles 가 true 이고 지금 크기가 있는 것) */
     solidObjects(kind, includeEmpty = false) {
       const key = kind === "move" ? "blocksMove" : "blocksProjectiles",
@@ -6614,10 +6648,10 @@ const SIMCORE = (() => {
             if (r.w > 0 && r.h > 0) out.push(o);
           }
       return out;
-    }
+    },
     solidRects(kind) {
       return this.solidObjects(kind).map((o) => o.getRect());
-    }
+    },
     /** 이동 차단: 사각형 r(이동체의 몸)이 이동을 막는 월드 오브젝트(가시벽 등)와 겹치면 가장 적게 밀어내는 방향으로 빼낼 보정값.
      *  axes='x' 면 좌우로만 밀어냄 (중력 없는 소환물·허수아비용). 반환 {dx, dy} (위로 밀리면 dy<0 = 위에 서 있음) */
     pushOutOfSolids(r, axes = "xy") {
@@ -6642,7 +6676,7 @@ const SIMCORE = (() => {
         dy += m[1];
       }
       return { dx, dy };
-    }
+    },
     /** 플레이어용 "막기" 이동 판정 (밀어내지 않음). 몸이 prev 위치에서 cur 위치로 움직였을 때 이동 차단 오브젝트(가시벽)와 겹치면:
      *  · 옆면에 막힘 → x 를 prev 로 되돌림 (blockedX)
      *  · 떨어지며 윗면에 닿음 → 윗면 위에 세움 (landed, y = 윗면 - 몸 높이). 솟는 벽이 올라와도 발밑이 따라 올라감 (tol 이내)
@@ -6673,7 +6707,7 @@ const SIMCORE = (() => {
         }
       }
       return { x, y, blockedX, blockedY, landed };
-    }
+    },
     /** 몸(r)이 이동 차단 오브젝트의 윗면 바로 위에 서 있으면 그 윗면 y, 아니면 null (발밑 1~3px 안쪽, 가로로 겹침) */
     standingTopY(r) {
       for (const b of this.solidRects("move")) {
@@ -6682,7 +6716,7 @@ const SIMCORE = (() => {
         if (gap >= -1 && gap <= 3) return b.y;
       }
       return null;
-    }
+    },
     /** 걷거나 떠다니는 오브젝트용 "막기": 몸 r 을 (dx,dy) 만큼 옮길 때 이동 차단 오브젝트에 막히는 축의 이동을 0 으로 만든다. 밀어내지 않음.
      *  반환 {dx, dy} = 실제로 옮겨도 되는 양 */
     moveAllowed(r, dx, dy) {
@@ -6693,16 +6727,16 @@ const SIMCORE = (() => {
       const ax = dx && !hit(r.x + dx, r.y) ? dx : 0;
       const ay = dy && !hit(r.x + ax, r.y + dy) ? dy : 0;
       return { dx: ax, dy: ay };
-    }
+    },
     /** 사각형 r 이 지형(this.solids: 바닥·벽 등 움직이지 않는 판)과 겹치는지 */
     inTerrain(r) {
       return (this.solids ?? []).some(
         (s) => r.x < s.x + s.w && r.x + r.w > s.x && r.y < s.y + s.h && r.y + r.h > s.y,
       );
-    }
+    },
     pushOutOfThorns(r, axes) {
       return this.pushOutOfSolids(r, axes);
-    } // (옛 이름 호환)
+    }, // (옛 이름 호환)
     /** 라운드 시작 등: 발사체·구역·일제 사격·번개 예고·지속 오브젝트·소환물을 모두 정리 (연출은 각 취소/종료 이벤트로 정리됨) */
     clearWorld() {
       this.projectiles.forEach((p) => {
@@ -6731,12 +6765,12 @@ const SIMCORE = (() => {
       }
       this.entities.forEach((x) => this.killEntity(x, "expire"));
       this.entities = [];
-    }
+    },
     endThorn(w) {
       if (!w.active) return;
       w.active = false;
       this.emit("thorn:end", { thorn: w });
-    }
+    },
     /** x 위치에서 발끝 y 이하에 있는 가장 가까운 지면 윗면 (없으면 null). 지형 목록이 없으면 바닥(groundY) */
     floorAt(x, y) {
       const list = this.solids.length ? this.solids : [{ x: -1e5, y: this.groundY, w: 2e5, h: 80 }];
@@ -6744,7 +6778,7 @@ const SIMCORE = (() => {
       for (const s of list)
         if (x >= s.x && x <= s.x + s.w && s.y >= y - 4 && (best === null || s.y < best)) best = s.y;
       return best;
-    }
+    },
     /** 루모스 매 틱: 가장 가까운 상대 쪽으로 speed 만큼 이동 (상대가 없으면 조준 방향 직진). 상대 판정 사각형이 빛의 범위 원에 닿으면 폭발 */
     stepLumos(o, dt) {
       const foes = this.targetsOf(o.team).filter((t) => t.alive);
@@ -6766,7 +6800,7 @@ const SIMCORE = (() => {
       }
       for (const t of foes)
         if (circleHitsRect(o.x, o.y, o.r, t.hitRect())) return this.endLumos(o, false);
-    }
+    },
     /** 루모스 종료: silent 이 아니면 범위 안의 상대를 실명시킴 (피해 없음). 연출은 lumos:end 이벤트로 */
     endLumos(o, silent) {
       if (!o.active) return;
@@ -6787,12 +6821,12 @@ const SIMCORE = (() => {
           });
         }
       this.emit("lumos:end", { lumos: o, hits, silent: !!silent });
-    }
+    },
     endFlower(f) {
       if (!f.active) return;
       f.active = false;
       this.emit("flower:end", { flower: f });
-    }
+    },
     /** 꽃밭 회복: 시전자가 꽃밭 바닥(발끝이 fy 근처)에 있고 가로로 겹치면 초당 heal 회복 */
     stepFlower(f, dt) {
       const c = f.caster;
@@ -6809,7 +6843,7 @@ const SIMCORE = (() => {
         c.hp += amt;
         this.emit("heal", { target: c, amount: amt, source: f.spell.id });
       }
-    }
+    },
     /** 가시벽 피해: 닿아 있는 상대에게 닿는 즉시 1회, 이후 tick 초마다 damage (시전자 팀은 제외) */
     stepThorn(w, dt) {
       w.cur = w.len * Math.min(1, (this.now - w.bornAt) / w.growMs);
@@ -6845,8 +6879,7 @@ const SIMCORE = (() => {
         }
         w.acc.set(t, st);
       }
-    }
-
+    },
     /** 매 틱: 장벽은 시전자 중심을 따라가고, 조준 방향(caster.aimDir)을 즉시 향함 (회전 없이 바로 조준) */
     stepBarrier(b, dt) {
       const m = b.caster.center();
@@ -6856,13 +6889,12 @@ const SIMCORE = (() => {
       if (d && (d.x !== 0 || d.y !== 0)) b.angle = Math.atan2(d.y, d.x);
       b.x = b.ox + Math.cos(b.angle) * b.dist;
       b.y = b.oy + Math.sin(b.angle) * b.dist;
-    }
+    },
     endBarrier(b, silent = false) {
       if (!b.active) return;
       b.active = false;
       this.emit("barrier:end", { barrier: b, silent });
-    }
-
+    },
     explodeArea(a) {
       a.done = true;
       let hit = 0;
@@ -6877,14 +6909,15 @@ const SIMCORE = (() => {
         hit++;
       }
       this.emit("area:explode", { area: a, hit });
-    }
-
+    },
+  });
+  Object.assign(Sim.prototype, {
     /* ───── 키 동작 (입력 키 또는 대시 중에 상태가 연결한 동작) ─────
      * 같은 동작을 상대 화면에서도 재생하기 위해 'act:remote' 이벤트를 내보냄 (서버 중계 → 상대 remoteAct) */
     /** 천여주박 등 변신 상태 여부 (변신 태그는 상태 데이터에서 옴) */
     isSwordForm(c) {
       return c.buffs.withTag("swordform").length > 0;
-    }
+    },
     performAction(c, name, now) {
       this.now = now;
       const def = ACTIONS[name];
@@ -6903,7 +6936,7 @@ const SIMCORE = (() => {
       const e = { type: "action", key: name };
       this.emit("input", { ...e, caster: c });
       return [e];
-    }
+    },
     /** 동작 판정: 내 몸이 상대에게 닿으면 피해(상대는 원격이므로 상대 화면이 맞은 쪽으로 판정) */
     applyActionHits(c, def, name, dir, once) {
       const box = def.box(c, dir),
@@ -6921,7 +6954,7 @@ const SIMCORE = (() => {
         }
         this.damage(t, amount, { spellId: def.spell, color: 0xffffff, point: t.center() });
       }
-    }
+    },
     /** 대시 시작: 대시 동작이 있으면 연출을 내고 상대당 1회 판정을 준비 */
     dashActionStart(c) {
       const name = this.flags(c).dashAction;
@@ -6931,62 +6964,18 @@ const SIMCORE = (() => {
       c.dashActionName = name;
       this.emit("act", { caster: c, action: name, dir, box: ACTIONS[name].box(c, dir) });
       this.emit("act:remote", { caster: c, action: name, dir, fxOnly: true });
-    }
+    },
     /** 대시 매 틱: 상태가 아직 같은 대시 동작을 주는 동안만 판정 */
     dashActionTick(c) {
       const name = c.dashActionName;
       if (!name || !c.actionHit || this.flags(c).dashAction !== name) return;
       this.applyActionHits(c, ACTIONS[name], name, c.facing >= 0 ? 1 : -1, true);
-    }
+    },
     dashActionEnd(c) {
       c.actionHit = null;
       c.dashActionName = null;
-    }
-
-    /* ───── 틱 ───── */
-    step(dt, now) {
-      this.now = now;
-      for (const c of this.combatants) {
-        if (c.tornadoLiftUntil != null && now >= c.tornadoLiftUntil) {
-          c.tornadoLift = null; // 토네이도 띄움 시간이 끝나면 착지
-          c.tornadoLiftUntil = null;
-        }
-        this.refreshSlow(c);
-        this.tickBuffs(c, now); // 마지막 틱이 만료 시각과 겹치면 만료 전에 처리
-        this.emitStatusEnd(c, c.buffs.update(now), "expire");
-        if (c.alive && c.manaRegen) c.mana = Math.min(c.maxMana, c.mana + c.manaRegen * dt);
-        if (c.alive && c.input) this.handleInputEvents(c, c.input.update(now), now); // 입력 제한시간 초과 판정
-      }
-      for (const e of this.entities) {
-        if (!e.alive) continue;
-        this.emitStatusEnd(e, e.buffs.update(now), "expire");
-        if (now >= e.expiresAt) this.killEntity(e, "expire");
-        else if (e.despawnOnOwnerDeath && e.ownerRef && !e.ownerRef.alive)
-          this.killEntity(e, "owner");
-        else ENTITY_TYPES[e.type]?.step?.(this, e, dt, now);
-      }
-      this.entities = this.entities.filter((e) => e.alive);
-      for (const p of this.projectiles) this.stepProjectile(p, dt);
-      this.projectiles = this.projectiles.filter((p) => p.alive);
-      for (const a of this.areas) if (!a.done && now - a.bornAt >= a.delay) this.explodeArea(a);
-      this.areas = this.areas.filter((a) => !a.done);
-      for (const v of this.volleys)
-        if (!v.done && (now - v.bornAt >= v.delay || !v.caster.alive)) this.launchVolley(v);
-      this.volleys = this.volleys.filter((v) => !v.done);
-      for (const b of this.beams) {
-        if (b.done) continue;
-        if (!b.caster.alive) {
-          b.done = true;
-          this.emit("beam:cancel", { beam: b });
-        } else if (now - b.bornAt >= b.delay) {
-          b.done = true;
-          this.fireBeam(b);
-        }
-      }
-      this.beams = this.beams.filter((b) => !b.done);
-      this.stepWorld(dt, now); // 안개·가시벽·장벽 등 지속 오브젝트 (WORLD_KINDS)
-    }
-  }
+    },
+  });
 
   const SIM_API = {
     Sim,
