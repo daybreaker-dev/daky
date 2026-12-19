@@ -162,7 +162,7 @@ return new `+this.key+`();
     damage: 40,
     range: 520,
     radius: 140,
-    duration: 0.7,
+    duration: 0.5, // 마법진 후 폭발까지 0.5초
     falloff: 1,
     color: 12864767,
     desc: `가장 가까운 상대 위치에 마법진을 그린 뒤 광역 폭발을 일으킵니다. 화면 안에 상대가 없으면 바라보는 쪽 화면 끝에서 발동합니다.`,
@@ -7974,7 +7974,9 @@ const RUNEAI = (() => {
       const fogged = !L.vis;
       const punish = cfg.smart && foe.spellLockUntil > now ? 10 : 0; // 상대가 입력 실패로 잠겨 있으면 공격 기회
       const bigComing = cfg.smart && fTyKey === "4" && fTyLen >= 2 && d < 760; // 상대가 고위 마법을 입력 중
-      const closeThreat = L.vis && d < 450 && foe.mana >= 15; // 상대가 코앞에서 마법을 쓸 수 있는 상태 (아직 안 쐈어도)
+      // 상대가 마법을 쓸 수 있는 상태인지 (침묵·검 변신 중이면 false: 마나가 있어도 시전 불가)
+      const foeCasts = sim.flags(foe).canCast;
+      const closeThreat = L.vis && d < 450 && foeCasts && foe.mana >= 15; // 상대가 코앞에서 마법을 쓸 수 있는 상태 (아직 안 쐈어도)
       const emergency = myHp < 0.4 && (threat || foeAct);
       if (S.recovering && !emergency) return null;
       const sol = {},
@@ -8048,8 +8050,8 @@ const RUNEAI = (() => {
         instantGuard: () => {
           const big = hz.areas.find((h) => h.left > 1.0 && h.left < 2.6);
           if (big) return 62;
-          if (bigComing && myHp < 0.75 && foe.mana >= 55) return 56;
-          return myHp < 0.4 && (hiRecent || (foe.mana >= 40 && d < 620)) ? 58 : 0;
+          if (bigComing && myHp < 0.75 && foeCasts && foe.mana >= 55) return 56;
+          return myHp < 0.4 && (hiRecent || (foeCasts && foe.mana >= 40 && d < 620)) ? 58 : 0;
         },
         reflectBarrier: () =>
           barrierActive() || !L.vis || d < 150 || d > 800 || projRecent < 1
@@ -8097,7 +8099,7 @@ const RUNEAI = (() => {
             S.insMiss++;
           } // 눌렀는데 0.8초 안에 아무것도 못 가로챔 = 헛방
           const missPen = Math.min(40, S.insMiss * 10);
-          if (cfg.smart && foe.mana < 12) return 0; // 상대가 마나가 없으면 가로챌 마법도 없음   // 세 입력은 쿨타임·효과를 공유
+          if (cfg.smart && (!foeCasts || foe.mana < 12)) return 0; // 상대가 마나가 없으면 가로챌 마법도 없음   // 세 입력은 쿨타임·효과를 공유
           if (fTyKey === k && fTyLen >= 1 && fTyLen <= 3) {
             // 상대가 입력 중: 내가 마지막 키를 누를 때까지 상대의 시전이 끝나지 않을 때만 의미 있음 (이미 늦었으면 헛방)
             const left = foeKeysLeft();
@@ -8119,7 +8121,7 @@ const RUNEAI = (() => {
             (!fTyKey || fTyKey === k) &&
             lastTwoSame &&
             d < 760 &&
-            foe.mana >= 12 &&
+            foeCasts && foe.mana >= 12 &&
             foe.spellLockUntil <= now
           ) {
             const t1 = ks[ks.length - 1].t,
