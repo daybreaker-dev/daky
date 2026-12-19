@@ -294,8 +294,9 @@ return new `+this.key+`();
       w: 120,
       h: 136,
       offset: 90,
+      lift: p.bodyH, // 기본 캐릭터 키만큼 위에서 등장해 낙하
       limit: 1,
-      speed: 90,
+      speed: 200,
       sight: 900,
       reach: 70,
       damage: 10,
@@ -303,7 +304,7 @@ return new `+this.key+`();
       punchMs: 500,
       jumpVelocity: 1120, // 점프 높이 약 224px (가시벽 높이 200 을 넘음)
       gravity: 2800,
-      slamMs: 900,
+      slamMs: 500, // 착지 후 행동 불가 0.5초
       shockRadius: 130,
       shockDamage: 10,
     },
@@ -357,7 +358,8 @@ return new `+this.key+`();
     width: 135,
     heightMul: 1.5,
     liftMul: 0.9,
-    linger: 0.2,
+    liftSec: 0.3, // 닿은 상대를 띄우는 시간 (토네이도가 지나는 동안)
+    linger: 0.2, // 띄움이 끝난 뒤 둔화가 남는 시간
     color: 13039245,
     desc: `지면에서 솟아오른 회오리가 조준한 쪽으로 굴러갑니다. 바닥이 끊긴 곳에서 사라집니다. 닿은 상대는 피해를 입고 공중으로 띄워지며, 닿는 동안과 직후 잠시 이동 속도가 느려집니다.`,
   },
@@ -372,7 +374,7 @@ return new `+this.key+`();
     cooldown: 8,
     damage: 0,
     speed: 480,
-    duration: 2,
+    duration: 1,
     blindDuration: 3,
     areaMul: 1.5,
     color: 16773280,
@@ -1170,6 +1172,7 @@ var re = class {
         this.sprite.setPosition(this.spawn.x, this.spawn.y),
         (this.curAnim = null),
         this.sprite.body.reset(this.spawn.x, this.spawn.y),
+        (this.lastSafe = null),
         (this.sprite.body.allowGravity = !0),
         this.sprite.setVisible(!0),
         this.shadow.setVisible(!0),
@@ -1212,20 +1215,30 @@ var re = class {
       }
       let i = this.sprite.body,
         a = this.buffs.stats,
-        tp = this.scene.sim.pushOutOfSolids({ x: i.x, y: i.y, w: i.width, h: i.height });
-      (tp.dx || tp.dy) &&
-        ((this.sprite.x += tp.dx),
-        (this.sprite.y += tp.dy),
-        (i.x += tp.dx),
-        (i.y += tp.dy),
-        tp.dx * i.velocity.x < 0 && i.setVelocityX(0),
-        tp.dy * i.velocity.y < 0 && i.setVelocityY(0));
-      const sp = this.scene.sim.pushOutOfSolids({ x: i.x, y: i.y + 2, w: i.width, h: i.height }),
-        onTop = sp.dy < 0 && i.velocity.y >= 0 && !this.jumpRising;
+        sim = this.scene.sim;
+      // 가시벽(이동 차단 오브젝트): 밀어내지 않고 "막기". 옆면은 지나갈 수 없고, 윗면은 발판으로 선다.
+      // 지난 프레임의 안전한 위치(lastSafe)에서 이번 위치로 움직인 결과를 보정한다.
+      const prev = this.lastSafe ?? { x: i.x, y: i.y },
+        res = sim.resolveMoveSolids(prev, { x: i.x, y: i.y, w: i.width, h: i.height });
+      if (res.x !== i.x || res.y !== i.y) {
+        const ddx = res.x - i.x,
+          ddy = res.y - i.y;
+        ((this.sprite.x += ddx),
+          (this.sprite.y += ddy),
+          (i.x += ddx),
+          (i.y += ddy));
+      }
+      res.blockedX && i.setVelocityX(0);
+      (res.blockedY || res.landed) && i.setVelocityY(0);
+      this.lastSafe = { x: i.x, y: i.y };
+      const onTop =
+        sim.standingTopY({ x: i.x, y: i.y, w: i.width, h: i.height }) !== null &&
+        i.velocity.y >= 0 &&
+        !this.jumpRising;
       i.allowGravity = !onTop;
       onTop && i.setVelocityY(0);
       if (
-        ((this.grounded = i.blocked.down || i.touching.down || tp.dy < 0 || onTop),
+        ((this.grounded = i.blocked.down || i.touching.down || res.landed || onTop),
         this.grounded &&
           (!this.wasGrounded && this.lastVy > 380 && this.onLand(this.lastVy),
           (this.lastGroundedAt = e),
@@ -1261,7 +1274,7 @@ var re = class {
               this.scene.sim.dashActionTick(this.c),
               e >= this.afterimageAt &&
                 (this.cloakMul < 1 ||
-                  this.scene.fx.afterimage(this.sprite, 10469631, { alpha: 0.5, duration: 220 }),
+                  this.scene.fx.afterimage(this.sprite, 0x9fc0ff, { alpha: 0.6, duration: 220 }),
                 (this.afterimageAt = e + 40)))),
         !this.dashing)
       ) {
@@ -1278,10 +1291,10 @@ var re = class {
           u = o === 0 ? c : s;
         (i.setVelocityX(
           ((v) =>
-            this.scene.sim.pushOutOfSolids({ x: i.x + v * t, y: i.y, w: i.width, h: i.height }, "x")
-              .dx
-              ? 0
-              : v)(W(l, o, u * t * (Math.abs(l) > Math.abs(o) && o !== 0 ? 0.6 : 1))),
+            this.scene.sim.moveAllowed({ x: i.x, y: i.y, w: i.width, h: i.height }, v * t, 0).dx ===
+            v * t
+              ? v
+              : 0)(W(l, o, u * t * (Math.abs(l) > Math.abs(o) && o !== 0 ? 0.6 : 1))),
         ),
           n.jumpPressed &&
             (n.crouchHeld && this.grounded && this.y < GROUND_Y - 6
@@ -1293,6 +1306,11 @@ var re = class {
               : this.airJumpsUsed < RULES.baseAirJumps + a.extraJumps &&
                 ((this.airJumpsUsed += 1), this.jump(e, a.jumpMult * 0.92, !0))),
           this.jumpRising && i.velocity.y >= 0 && (this.jumpRising = !1));
+      }
+      // 천여주박(검사 변신) 중 이동하면 푸른 잔상을 남김
+      if (this.isSwordForm() && !this.dashing && Math.abs(i.velocity.x) > 60 && e >= (this.moveTrailAt ?? 0)) {
+        this.scene.fx.afterimage(this.sprite, 0x9fc0ff, { alpha: 0.4, duration: 260 });
+        this.moveTrailAt = e + 70;
       }
       (this.liftByTornado(), this.updateAnimation(e, n), this.updateVisuals(e, t, a));
     }
@@ -1311,7 +1329,8 @@ var re = class {
       (this.sprite.body.setVelocityY(-p.jumpVelocity * t),
         (this.jumpRising = !0),
         (this.jumpBufferedAt = -9999),
-        (this.lastGroundedAt = -9999));
+        (this.lastGroundedAt = -9999),
+        (this.airDashUsed = !1)); // 점프하면 공중 대쉬 제한이 풀려 공중에서 한 번 더 대쉬 가능
       let r = this.scene.fx;
       n
         ? (r.ring(this.x, this.y - 6, { color: 16752704, radius: 46, scaleY: 0.35, duration: 300 }),
@@ -1599,16 +1618,25 @@ var re = class {
         (this.statusTint(),
         this.type === `floating`
           ? ((this.bobT = (this.bobT ?? 0) + t * 1e3 * this.statusSpeedMul()),
-            (this.y = this.homeY + Math.sin(this.bobT / 700) * 14),
+            // 떠다니는 표적: 가시벽에 닿으면 그 높이에서 멈춤 (밀려나지 않음)
+            (this.y += this.scene.sim.moveAllowed(
+              { x: this.x - ie / 2, y: this.y - $, w: ie, h: $ },
+              0,
+              this.homeY + Math.sin(this.bobT / 700) * 14 - this.y,
+            ).dy),
             this.layout())
           : this.type === `mover` && this.patrol
-            ? ((this.x += this.patrolDir * this.patrolSpeed * t * this.statusSpeedMul()),
-              ((tb) => tb.dx && ((this.x += tb.dx), (this.patrolDir = tb.dx > 0 ? 1 : -1)))(
-                this.scene.sim.pushOutOfSolids(
-                  { x: this.x - ie / 2, y: this.y - $, w: ie, h: $ },
-                  `x`,
-                ),
-              ),
+            ? ((() => {
+                // 이동 표적: 가시벽 옆면에 막히면 멈추고 돌아섬
+                const want = this.patrolDir * this.patrolSpeed * t * this.statusSpeedMul(),
+                  mv = this.scene.sim.moveAllowed(
+                    { x: this.x - ie / 2, y: this.y - $, w: ie, h: $ },
+                    want,
+                    0,
+                  );
+                this.x += mv.dx;
+                mv.dx === 0 && want !== 0 && (this.patrolDir = -this.patrolDir);
+              })(),
               this.x > this.patrol.max && (this.patrolDir = -1),
               this.x < this.patrol.min && (this.patrolDir = 1),
               this.layout())
@@ -3141,7 +3169,11 @@ class PvpMatch {
       this.ui.count(`${m.n}라운드`, Math.ceil(m.delay / 1e3)));
   }
   endRound(m) {
-    ((this.roundOver = !0), (this.roundLive = !1), (this.score = m.score), this.ui.score());
+    (this.clearRoundEffects(),
+      (this.roundOver = !0),
+      (this.roundLive = !1),
+      (this.score = m.score),
+      this.ui.score());
     let win = m.winner === this.side;
     win &&
       ((this.foe.net = null),
@@ -3149,6 +3181,16 @@ class PvpMatch {
       this.foe.alive && ((this.foe.c.alive = !1), this.foe.die()));
     this.ui.refresh();
     this.ui.banner(win ? `${m.n}라운드 승리!` : `${m.n}라운드 패배`, 2300, win ? `win` : `lose`);
+  }
+  /** 라운드가 끝나는 순간: 남아 있는 마법(꽃밭·가시벽·투사체·구역·소환물 등)과 상태 효과(둔화·실명·변신 등)를 모두 지움.
+   *  다음 라운드를 기다리는 동안 꽃밭이 계속 회복하거나 가시벽이 계속 막는 일이 없도록 종료 시점에 바로 정리 */
+  clearRoundEffects() {
+    const sim = this.scene.sim;
+    sim.clearWorld();
+    for (const w of [this.scene.player, this.foe]) {
+      const c = w.c;
+      sim.emitStatusEnd(c, c.buffs.clear(), `down`);
+    }
   }
   /** 라운드 시작: 마법 효과를 모두 지우고 양쪽을 시작 위치·가득 찬 체력/마나로 */
   resetWorld() {
@@ -3569,7 +3611,8 @@ class PracticeMatch {
     (this.resetWorld(), this.foe.ai.reset(), this.ui.score(), this.ui.count(`${n}라운드`, 3));
   }
   endRound(w) {
-    ((this.roundOver = !0),
+    (PvpMatch.prototype.clearRoundEffects.call(this),
+      (this.roundOver = !0),
       (this.roundLive = !1),
       this.score[w]++,
       this.ui.score(),
@@ -3973,6 +4016,7 @@ class SimView {
     ((this.proj = new Map()), (this.bars = new Map()), (this.areas = new Map()));
     /* 발사체 */
     on(`projectile:spawn`, ({ proj: p }) => {
+      if (p.tornado) return; // 토네이도 투사체는 TornadoView 가 그림
       let v = Object.create(p);
       v.fx = fx;
       this.proj.set(p, le(e, v));
@@ -4195,7 +4239,7 @@ class SimView {
 /*SIM_CORE_BEGIN*/
 const SIMCORE = (() => {
   /*
-   * RUNE DUEL — 전투 시뮬레이션 코어
+   * SPELLCODE — 전투 시뮬레이션 코어
    *
    * Phaser·DOM·브라우저에 전혀 의존하지 않는 순수 로직입니다. (Node 에서 그대로 실행 가능)
    *   - 클라이언트(솔로): 화면 쪽(Phaser)이 이 코어를 돌리고, 코어가 내보내는 '이벤트'를 보고 연출만 그립니다.
@@ -4990,26 +5034,32 @@ const SIMCORE = (() => {
       const dir = Math.abs(ax) > 0.05 ? (ax > 0 ? 1 : -1) : caster.facing >= 0 ? 1 : -1;
       const x = caster.x + dir * 40;
       const by = sim.floorAt(x, caster.y) ?? caster.y;
-      sim.spawnWorldObject("tornado", {
-        id: sim.nextId++,
-        spell,
+      const h = caster.hitH * spell.heightMul;
+      // 투사체로 발사: 지면을 따라 직진하고, 판정·벽 차단·대상 1회 피해는 투사체 공통 처리를 따른다.
+      // 토네이도 고유 값(띄움·둔화·지면 끊김)은 extra 로 붙인다 (stepProjectile / 대상 처리 참고)
+      sim.spawnProjectile({
         team: caster.team,
-        caster,
+        spell,
+        spellId: spell.id,
         color: spell.color,
-        damage,
-        dir,
         x,
-        by,
-        h: caster.hitH * spell.heightMul,
-        halfW: spell.width / 2,
+        y: by - h / 2,
+        angle: dir > 0 ? 0 : Math.PI,
         speed: spell.speed,
-        touching: new Set(),
-        hit: new Set(),
-        bornAt: sim.now,
-        expiresAt: sim.now + spell.duration * 1000,
-        active: true,
-        blocksMove: false,
-        blocksProjectiles: false,
+        range: spell.speed * spell.duration,
+        radius: h / 2 / 0.6, // 대상 판정은 반지름의 0.6배만큼 넓어지므로, 토네이도 높이의 절반에 맞춘 값
+        damage,
+        pierce: Infinity, // 지나가는 상대를 모두 맞힘 (상대별 1회는 hitSet 이 보장)
+        extra: {
+          tornado: true,
+          dir,
+          by,
+          h,
+          halfW: spell.width / 2,
+          liftMul: spell.liftMul,
+          liftSec: spell.liftSec,
+          linger: spell.linger,
+        },
       });
     },
     /** 시전 위치에 지속 구역 생성: 안에 있는 시전자는 상대에게 보이지 않고, 안에 있는 상대는 초당 dps 피해 (예: 안개) */
@@ -5145,6 +5195,9 @@ const SIMCORE = (() => {
       );
       while (mine.length >= (d.limit ?? 1)) sim.killEntity(mine.shift(), "replaced");
       sim.entities = sim.entities.filter((e) => e.alive);
+      // 맵 끝에서 소환해도 몸 전체가 맵 안에 들어오도록 x 를 제한 (밖은 지면이 없어 떨어짐)
+      let x = caster.x + dir * (d.offset ?? 70);
+      if (sim.arena) x = Math.max(sim.arena.left + d.w / 2, Math.min(sim.arena.right - d.w / 2, x));
       sim.spawnEntity({
         type: d.type,
         team: caster.team,
@@ -5153,8 +5206,8 @@ const SIMCORE = (() => {
         spell,
         name: spell.name,
         color: spell.color,
-        x: caster.x + dir * (d.offset ?? 70),
-        y: caster.y - (d.lift ?? 0),
+        x,
+        y: caster.y - (d.lift ?? 0), // lift: 사용자 발끝 위로 올린 높이 (위에서 낙하하며 등장)
         facing: dir,
         w: d.w,
         h: d.h,
@@ -5259,12 +5312,6 @@ const SIMCORE = (() => {
       step: (sim, o, dt) => sim.stepFlower(o, dt),
       end: (sim, o) => sim.endFlower(o),
     },
-    tornado: {
-      list: "tornados",
-      startEvent: "tornado:start",
-      step: (sim, o, dt) => sim.stepTornado(o, dt),
-      end: (sim, o) => sim.endTornado(o),
-    },
     lumos: {
       list: "lumos",
       startEvent: "lumos:start",
@@ -5363,9 +5410,8 @@ const SIMCORE = (() => {
           me.y + me.h < r.y
         );
         if (!overlap) {
-          e.x += dir * (d.speed ?? 100) * dt;
-          const pb = sim.pushOutOfSolids(e.hitRect(), "x");
-          e.x += pb.dx;
+          const mv = sim.moveAllowed(e.hitRect(), dir * (d.speed ?? 100) * dt, 0);
+          e.x += mv.dx; // 가시벽 옆면에 막히면 멈춤 (밀려나지 않음)
         } else if (now >= e.nextActAt) {
           e.nextActAt = now + (d.interval ?? 1) * 1000;
           sim.damage(tgt, d.damage ?? 5, {
@@ -5405,6 +5451,8 @@ const SIMCORE = (() => {
             animLockUntil: 0,
           });
         }
+        // 맵 좌우 끝 밖으로 나가지 않게 막음 (밖에는 지면이 없어 아래로 떨어짐)
+        if (sim.arena) e.x = Math.max(sim.arena.left + e.w / 2, Math.min(sim.arena.right - e.w / 2, e.x));
         const setAnim = (name) => {
           if (e.anim !== name) {
             e.anim = name;
@@ -5432,11 +5480,13 @@ const SIMCORE = (() => {
             e.y = top;
             e.vy = 0;
             e.onGround = true;
+            // 소환 직후 등장 낙하의 첫 착지는 충격파 없이 쿵 내려앉기만 함 (공격이 아님)
+            const intro = e.landedAt === undefined && (d.lift ?? 0) > 0;
             e.landedAt = now;
-            e.animLockUntil = now + (d.slamMs ?? 900);
+            e.animLockUntil = now + (d.slamMs ?? 500); // 착지 후 0.5초 행동 불가 (등장 착지도 동일)
             setAnim("slam");
             const r = d.shockRadius ?? 130;
-            for (const t of sim.visibleEnemiesOf(e.team)) {
+            for (const t of intro ? [] : sim.visibleEnemiesOf(e.team)) {
               if (!t.alive || Math.abs(t.y - e.y) > 2 || Math.abs(t.x - e.x) > r) continue;
               sim.damage(t, d.shockDamage ?? 10, {
                 spellId: e.spellId,
@@ -5469,6 +5519,7 @@ const SIMCORE = (() => {
           }
         }
         if (!tgt) {
+          e.punchChain = false; // 연속 공격 끊김
           setAnim(e.onGround ? "walk" : "jump");
           return;
         }
@@ -5477,6 +5528,7 @@ const SIMCORE = (() => {
         if (Math.abs(dx) > 12 || e.facing === undefined) e.facing = dx >= 0 ? 1 : -1;
         const dir = e.facing;
         if (!e.onGround) {
+          e.punchChain = false; // 공중 이동 중에는 연속 공격 끊김
           stepX(dir * (d.speed ?? 90) * dt); // 공중 이동 속도 = 지상 이동 속도
           setAnim("jump");
           return;
@@ -5487,7 +5539,10 @@ const SIMCORE = (() => {
         const punchBox = { x: dir > 0 ? e.x : e.x - reach, y: e.y - 118, w: reach, h: 74 };
         if (ov(punchBox, tgt.hitRect())) {
           if (now >= e.nextActAt) {
-            e.nextActAt = now + (d.interval ?? 1.2) * 1000;
+            // 이동하다 처음 치는 펀치는 대기를 절반(0.6초)만, 연속으로 칠 때는 전체 대기(1.2초)
+            const full = (d.interval ?? 1.2) * 1000;
+            e.nextActAt = now + (e.punchChain ? full : full / 2);
+            e.punchChain = true;
             e.animLockUntil = now + (d.punchMs ?? 500);
             e.punchedAt = now;
             setAnim("punch");
@@ -5500,6 +5555,7 @@ const SIMCORE = (() => {
           } else setAnim("walk");
           return;
         }
+        e.punchChain = false; // 사거리 밖으로 움직임: 다음 펀치는 '첫 공격'
         setAnim("walk");
         stepX(dir * (d.speed ?? 90) * dt);
       },
@@ -5515,10 +5571,11 @@ const SIMCORE = (() => {
      * @param {Array}  o.spells    마법 데이터 배열 (키 입력 해석용)
      * @param {object} o.rules     {timeoutMs, restartOnError, cancelKey, failMana, failLockMs, cancelMana}
      */
-    constructor({ groundY, solids = [], mods = {}, spells = [], rules = {} } = {}) {
+    constructor({ groundY, solids = [], arena = null, mods = {}, spells = [], rules = {} } = {}) {
       this._flc = new WeakMap();
       this.groundY = groundY;
       this.solids = solids;
+      this.arena = arena; // {left, right}: 맵 좌우 끝 (소환물이 이 밖으로 나가지 않게 막음). null 이면 제한 없음
       this.mods = mods;
       this.spells = spells; // 입력 해석에 쓰는 마법 목록 (조합 → 마법)
       this.rules = {
@@ -6094,6 +6151,11 @@ const SIMCORE = (() => {
     golemOf(c) {
       return this.entities.find((e) => e.alive && e.type === "golem" && e.owner === c.id) ?? null;
     }
+    /** 이 캐스터의 골렘이 지금 점프할 수 있는지 (살아 있고 땅에 있음) */
+    golemCanJump(c) {
+      const g = this.golemOf(c);
+      return !!g && g.onGround !== false;
+    }
     /** 골렘 점프: 땅에 있을 때만. remote=true 면 상대 화면의 재현이므로 다시 알리지 않음 */
     golemJump(c, now, remote = false) {
       const g = this.golemOf(c);
@@ -6131,8 +6193,9 @@ const SIMCORE = (() => {
         this.emit("input", { ...e, caster: c });
         return [e];
       }
-      // 골렘이 살아 있으면 1 키는 골렘 점프 (1 마법은 쓸 수 없음)
-      if (this.mapSpellKey(c, rawKey) === "1" && this.golemOf(c)) return this.golemJump(c, now);
+      // 입력 표시가 비어 있고 골렘이 땅에 있을 때의 1 키는 골렘 점프. 입력 중(예: 4 다음의 1)이거나 골렘이 공중이면 마법 입력으로 씀
+      if (this.mapSpellKey(c, rawKey) === "1" && !c.input.active && this.golemCanJump(c))
+        return this.golemJump(c, now);
       const act = this.flags(c).keyActions[String(rawKey)];
       if (act) return this.performAction(c, act, now);
       const key = this.mapSpellKey(c, rawKey);
@@ -6341,19 +6404,31 @@ const SIMCORE = (() => {
         reflected: false,
         hitSet: new Set(),
       };
+      if (o.extra) Object.assign(p, o.extra);
       this.projectiles.push(p);
+      if (p.tornado) this.emit("tornado:start", { tornado: p }); // 토네이도 그림은 기존 TornadoView 가 그림
       this.emit("projectile:spawn", { proj: p });
       return p;
     }
     killProjectile(p) {
       if (p.alive) {
         p.alive = false;
+        if (p.tornado) this.emit("tornado:end", { tornado: p });
         this.emit("projectile:end", { proj: p });
       }
     }
 
     stepProjectile(p, dt) {
       if (!p.alive) return;
+      if (p.tornado) {
+        // 토네이도: 앞쪽 발밑 지면이 끊기거나 높이가 달라지면 그 자리에서 사라짐
+        const f = this.floorAt(p.x + p.dirX * p.speed * dt + p.dirX * p.halfW, p.by);
+        if (f == null || Math.abs(f - p.by) > 2) {
+          this.emit("projectile:fizzle", { proj: p });
+          this.killProjectile(p);
+          return;
+        }
+      }
       const x0 = p.x,
         y0 = p.y;
       let step = p.speed * dt,
@@ -6376,7 +6451,8 @@ const SIMCORE = (() => {
           const bk = b.segHit(x0, y0, x1, y1, p.radius * 0.5);
           if (bk !== null) hits.push({ t: bk.t, type: "barrier", obj: b, nx: bk.nx, ny: bk.ny });
         }
-      for (const s of this.solids) {
+      // 토네이도는 지면을 따라 구르는 것이라 공중 발판(지형)과는 부딪히지 않음 (가시벽 차단은 아래에서 처리)
+      for (const s of p.tornado ? [] : this.solids) {
         const k = segRect(x0, y0, x1, y1, s, p.radius * 0.4);
         if (k !== null) hits.push({ t: k, type: "world", obj: s });
       }
@@ -6391,6 +6467,13 @@ const SIMCORE = (() => {
           hy = y0 + (y1 - y0) * h.t;
         if (h.type === "target") {
           p.hitSet.add(h.obj);
+          if (p.tornado) {
+            // 토네이도에 닿은 상대: 발끝을 띄우고(liftSec 동안), 띄움이 끝난 뒤 linger 만큼 둔화가 남음
+            h.obj.tornadoLift = p.by - p.h * p.liftMul;
+            h.obj.tornadoLiftUntil = this.now + p.liftSec * 1000;
+            this.applySlow(h.obj, p.liftSec + p.linger);
+            this.emit("tornado:hit", { tornado: p, target: h.obj });
+          }
           if (h.obj.remote) continue; // 결투: 상대 캐릭터는 맞은 쪽 화면의 결과(hit/miss)가 도착할 때까지 통과 (연출도 결과에 맞춤)
           this.damage(h.obj, p.damage, {
             spellId: p.spellId,
@@ -6577,6 +6660,57 @@ const SIMCORE = (() => {
       }
       return { dx, dy };
     }
+    /** 플레이어용 "막기" 이동 판정 (밀어내지 않음). 몸이 prev 위치에서 cur 위치로 움직였을 때 이동 차단 오브젝트(가시벽)와 겹치면:
+     *  · 옆면에 막힘 → x 를 prev 로 되돌림 (blockedX)
+     *  · 떨어지며 윗면에 닿음 → 윗면 위에 세움 (landed, y = 윗면 - 몸 높이). 솟는 벽이 올라와도 발밑이 따라 올라감 (tol 이내)
+     *  · 머리 쪽(위로 솟다 천장·벽 아래면에 막힘) → y 를 prev 로 되돌림 (blockedY)
+     *  반환 {x, y, blockedX, blockedY, landed} */
+    resolveMoveSolids(prev, cur, tol = 24) {
+      const ovr = (a, b) =>
+        !(a.x >= b.x + b.w || a.x + a.w <= b.x || a.y >= b.y + b.h || a.y + a.h <= b.y);
+      const solids = this.solidRects("move");
+      const hitAt = (x, y) => solids.find((b) => ovr({ x, y, w: cur.w, h: cur.h }, b)) ?? null;
+      let x = cur.x,
+        y = cur.y,
+        blockedX = false,
+        blockedY = false,
+        landed = false;
+      if (hitAt(x, prev.y)) {
+        x = prev.x;
+        blockedX = true;
+      }
+      const hit = hitAt(x, y);
+      if (hit) {
+        if (y >= prev.y && prev.y + cur.h <= hit.y + tol) {
+          y = hit.y - cur.h;
+          landed = true;
+        } else {
+          y = prev.y;
+          blockedY = true;
+        }
+      }
+      return { x, y, blockedX, blockedY, landed };
+    }
+    /** 몸(r)이 이동 차단 오브젝트의 윗면 바로 위에 서 있으면 그 윗면 y, 아니면 null (발밑 1~3px 안쪽, 가로로 겹침) */
+    standingTopY(r) {
+      for (const b of this.solidRects("move")) {
+        if (r.x + r.w <= b.x || r.x >= b.x + b.w) continue;
+        const gap = b.y - (r.y + r.h);
+        if (gap >= -1 && gap <= 3) return b.y;
+      }
+      return null;
+    }
+    /** 걷거나 떠다니는 오브젝트용 "막기": 몸 r 을 (dx,dy) 만큼 옮길 때 이동 차단 오브젝트에 막히는 축의 이동을 0 으로 만든다. 밀어내지 않음.
+     *  반환 {dx, dy} = 실제로 옮겨도 되는 양 */
+    moveAllowed(r, dx, dy) {
+      const ov = (a, b) =>
+        !(a.x >= b.x + b.w || a.x + a.w <= b.x || a.y >= b.y + b.h || a.y + a.h <= b.y);
+      const solids = this.solidRects("move");
+      const hit = (x, y) => solids.some((b) => ov({ x, y, w: r.w, h: r.h }, b));
+      const ax = dx && !hit(r.x + dx, r.y) ? dx : 0;
+      const ay = dy && !hit(r.x + ax, r.y + dy) ? dy : 0;
+      return { dx: ax, dy: ay };
+    }
     /** 사각형 r 이 지형(this.solids: 바닥·벽 등 움직이지 않는 판)과 겹치는지 */
     inTerrain(r) {
       return (this.solids ?? []).some(
@@ -6627,42 +6761,6 @@ const SIMCORE = (() => {
       for (const s of list)
         if (x >= s.x && x <= s.x + s.w && s.y >= y - 4 && (best === null || s.y < best)) best = s.y;
       return best;
-    }
-    /** 토네이도 매 틱: 앞쪽 발밑 지면이 끊기거나 높이가 달라지면 종료. 닿은 상대는 1회 피해, 닿는 동안 발끝을 높이의 liftMul 배 지점까지 띄우고 둔화 (닿은 뒤 linger 초 유지) */
-    stepTornado(w, dt) {
-      w.x += w.dir * w.speed * dt;
-      const floor = this.floorAt(w.x + w.dir * w.halfW, w.by);
-      if (floor == null || Math.abs(floor - w.by) > 2) return this.endTornado(w);
-      const top = w.by - w.h,
-        L = w.x - w.halfW,
-        R = w.x + w.halfW,
-        now = new Set();
-      for (const t of this.targetsOf(w.team)) {
-        if (!t.alive) continue;
-        const h = t.hitRect();
-        if (h.x > R || h.x + h.w < L || h.y > w.by || h.y + h.h < top) continue;
-        now.add(t);
-        if (!w.hit.has(t)) {
-          w.hit.add(t);
-          this.damage(t, w.damage, {
-            spellId: w.spell.id,
-            color: w.spell.color,
-            point: t.center(),
-          });
-          this.emit("tornado:hit", { tornado: w, target: t });
-        }
-        t.tornadoLift = w.by - w.h * w.spell.liftMul;
-        this.applySlow(t, w.spell.linger);
-      }
-      for (const t of w.touching) if (!now.has(t)) t.tornadoLift = null;
-      w.touching = now;
-    }
-    endTornado(w) {
-      if (!w.active) return;
-      w.active = false;
-      for (const t of w.touching) t.tornadoLift = null;
-      w.touching.clear();
-      this.emit("tornado:end", { tornado: w });
     }
     /** 루모스 매 틱: 가장 가까운 상대 쪽으로 speed 만큼 이동 (상대가 없으면 조준 방향 직진). 상대 판정 사각형이 빛의 범위 원에 닿으면 폭발 */
     stepLumos(o, dt) {
@@ -6866,6 +6964,10 @@ const SIMCORE = (() => {
     step(dt, now) {
       this.now = now;
       for (const c of this.combatants) {
+        if (c.tornadoLiftUntil != null && now >= c.tornadoLiftUntil) {
+          c.tornadoLift = null; // 토네이도 띄움 시간이 끝나면 착지
+          c.tornadoLiftUntil = null;
+        }
         this.refreshSlow(c);
         this.tickBuffs(c, now); // 마지막 틱이 만료 시각과 겹치면 만료 전에 처리
         this.emitStatusEnd(c, c.buffs.update(now), "expire");
@@ -6929,7 +7031,7 @@ const SIMCORE = (() => {
 /*AI_CORE_BEGIN*/
 const RUNEAI = (() => {
   /*
-   * RUNE DUEL — AI 연습 상대의 두뇌 (순수 로직: Phaser·DOM 에 의존하지 않음 → Node 에서 테스트 가능)
+   * SPELLCODE — AI 연습 상대의 두뇌 (순수 로직: Phaser·DOM 에 의존하지 않음 → Node 에서 테스트 가능)
    *
    * 원칙: AI 도 사람과 똑같은 입력 경로만 씁니다.
    *   · 이동(moveX)·점프·대시·조준(moveX + aimAxis 의 8방향)·마법 키(sim.pressSpellKey)
@@ -7838,6 +7940,8 @@ const RUNEAI = (() => {
     /* ───── 마법 선택 ───── */
     function ready(sp, now, emergency) {
       if (!canCastNow()) return false;
+      if (sim.flags(me).blockedKeys.has(sp.combo[0])) return false; // 검 변신 등으로 막힌 키로 시작하는 마법은 못 씀
+      if (sp.combo[0] === "1" && sim.golemCanJump(me)) return false; // 골렘이 땅에 있으면 빈 입력의 1 은 골렘 점프로 쓰임
       const cd = sim.cooldownOf(me, sp, now);
       if (cd.remaining > 0) return false;
       const c = cost(sp);
@@ -7974,6 +8078,16 @@ const RUNEAI = (() => {
             : (d < R ? 78 : 70) + (Math.abs(S.foeV.x) < 120 ? 6 : 0) + fin(20);
         },
       };
+      /* 천여주박(검 변신): 변신 자체는 가까운 상대 앞에서 쓰고, 변신 중에는 찌르기로 붙어야 가치가 있음 */
+      SC.cheonyeojubak = () =>
+        guard || !L.vis || sim.isSwordForm(me) || d > 400 || me.mana < cost(byId.cheonyeojubak) + cfg.manaFloor
+          ? 0
+          : 58 + (d < 240 ? 8 : 0) + (foe.mana < 50 ? 8 : 0); // 상대 마나가 적으면 마법 방어를 못 하므로 변신 이득이 큼
+      /* 심판자: 골렘이 없고 상대가 중거리(200~650px)에 있을 때 소환 (골렘이 상대를 쫓아 싸움) */
+      SC.judgment = () =>
+        guard || !L.vis || d < 200 || d > 650 || me.mana < cost(byId.judgment) + cfg.manaFloor || sim.golemOf(me)
+          ? 0
+          : 62 + (fSpeed < 170 ? 4 : 0) + (me.mana >= 120 ? 4 : 0);
       for (const k of ["1", "2", "3"]) {
         const id = "insight" + k;
         SC[id] = () => {
@@ -8424,17 +8538,39 @@ const RUNEAI = (() => {
         }
         while (S.queue.length && S.queue[0].at <= now) apply(S.queue.shift().d, now);
       }
+      const alive = me.alive && foe.alive;
+      let moveX = alive ? S.moveX : 0,
+        dash = S.dash;
+      /* 검 변신 중: 마법 키는 모두 막혀 있으므로 찌르기(대시)만 씀. 사거리(150px) 안 앞쪽 상대에게 대시, 멀면 접근 */
+      const sword = alive && sim.isSwordForm(me);
+      if (sword) {
+        // 이동은 기존 판단(회피·후퇴)을 그대로 쓰고, 한가할 때만 상대에게 접근
+        const dx = foe.x - me.x,
+          hz = hazards(now),
+          incoming = hz.proj.length > 0 || hz.areas.length > 0 || hz.beams.length > 0;
+        if (!incoming && Math.abs(dx) > 120) moveX = Math.sign(dx); // 위협이 없으면 상대에게 붙음 (회피 중에는 기존 판단 유지)
+        dash = Math.abs(dx) <= 150 && dx * (me.facing ?? 1) >= 0 && canDash(now);
+      }
       const ctl = {
-        moveX: me.alive && foe.alive ? S.moveX : 0,
+        moveX,
         aimAxis: 0,
         jump: S.jump,
-        dash: S.dash,
-        crouch: me.alive && foe.alive && now < S.crouchUntil && host.grounded(),
+        dash,
+        crouch: alive && now < S.crouchUntil && host.grounded(),
         key: null,
       };
       S.jump = false;
       S.dash = false;
-      if (me.alive && foe.alive) ctl.key = advanceTyping(now, ctl);
+      if (alive) ctl.key = advanceTyping(now, ctl);
+      /* 심판자 골렘: 땅에 있고 상대가 골렘 근처(40~220px)에 있으면 빈 입력의 1 로 골렘 점프 (착지 충격파). 입력 중의 1 은 마법이므로 보내지 않음 */
+      if (alive && !ctl.key && !sword && !S.typing && !me.input?.active && sim.golemCanJump(me) && now >= (S.golemJumpAt ?? 0)) {
+        const g = sim.golemOf(me),
+          gd = Math.abs(foe.x - g.x);
+        if (gd >= 40 && gd <= 220) {
+          ctl.key = rawKey("1");
+          S.golemJumpAt = now + ms(0.9);
+        }
+      }
       return ctl;
     }
     function reset() {
@@ -10005,6 +10141,7 @@ var Be = `
         (this.sim = new SIMCORE.Sim({
           groundY: GROUND_Y,
           solids: this.worldSolids,
+          arena: { left: 0, right: d },
           mods: this.testMode,
           spells: I,
           rules: {

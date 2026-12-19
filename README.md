@@ -1,4 +1,4 @@
-# RUNE DUEL — 1:1 결투 서버
+# SPELLCODE — 1:1 결투 서버
 
 게임(`public/index.html`)과 결투 중계 서버(`server.js`)를 한 저장소에 담았습니다.
 Render에 올리면 **게임 주소 = 결투 서버 주소**가 되어 따로 설정할 것이 없습니다.

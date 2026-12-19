@@ -1,7 +1,7 @@
 {
   "name": "rune-duel",
   "version": "1.0.0",
-  "description": "RUNE DUEL - 1:1 PvP spell duel server (Render)",
+  "description": "SPELLCODE - 1:1 PvP spell duel server (Render)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

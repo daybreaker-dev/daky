@@ -1,5 +1,5 @@
 /*
- * RUNE DUEL — 1:1 결투 서버 (Render 웹 서비스용)
+ * SPELLCODE — 1:1 결투 서버 (Render 웹 서비스용)
  *
  *  - public/index.html(게임)을 그대로 내려 주고, 같은 주소의 WebSocket 으로 결투를 중계합니다.
  *  - 같은 '결투 코드'를 입력한 두 사람을 한 방에 넣고, 3판 2선승제 라운드 진행(시작·종료·점수)을 서버가 판정합니다.
@@ -126,4 +126,4 @@ setInterval(() => {
   }
 }, 25000);
 
-server.listen(PORT, () => console.log(`RUNE DUEL server on :${PORT}`));
+server.listen(PORT, () => console.log(`SPELLCODE server on :${PORT}`));
