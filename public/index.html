@@ -4141,16 +4141,24 @@ class SimView {
     /* 루모스 막시마: 추적 빛 + 폭발 연출 */
     this.lumos = new Map();
     on(`lumos:start`, ({ lumos: o }) => this.lumos.set(o, new LumosView(e, o)));
-    on(`lumos:end`, ({ lumos: o, silent }) => {
+    on(`lumos:end`, ({ lumos: o, silent, hits }) => {
       let v = this.lumos.get(o);
       v && ((v.alive = !1), (v.endAt = sim.now));
       silent ||
         (fx.ring(o.x, o.y, { color: 0xffdd33, radius: o.r, scaleY: 1, duration: 420 }),
         fx.ring(o.x, o.y, { color: 0xffffff, radius: o.r * 0.5, scaleY: 1, duration: 260 }),
         fx.sparkle(0xffdd33, o.x, o.y, 28));
+      /* 실명 걸린 캐릭터에 순간 번쩍임 (로컬 플레이어면 화면 전체도 잠깐 밝아짐) */
+      for (const t of silent ? [] : hits || []) {
+        fx.flash(t.x, t.y - 40, { color: o.color, size: 200, duration: 260 });
+        t === e.player?.c && (this.flashAt = sim.now);
+      }
     });
     /* 실명: 로컬 플레이어가 실명이면 시야를 캐릭터 키 반지름의 원으로 좁히는 덮개 */
-    ((this.scene = e), (this.blindG = e.add.graphics().setScrollFactor(0).setDepth(9000)));
+    ((this.scene = e),
+      (this.blindG = e.add.graphics().setScrollFactor(0).setDepth(9000)),
+      (this.flashG = e.add.graphics().setScrollFactor(0).setDepth(9001)),
+      (this.flashAt = -1e9));
     /* 시전 / 버프 */
     on(`cast`, ({ caster: c, spell: s, cost, damage, empowered, aim }) => {
       (c.view?.playCast?.(),
@@ -4188,7 +4196,7 @@ class SimView {
     on(`shield:break`, ({ target: t }) => t.view?.auras?.shieldBreak());
     on(`shield:expire`, ({ target: t }) => t.view?.auras?.shieldExpire());
   }
-  /* 실명 덮개: 화면 고정 검은 막에 캐릭터 키 반지름의 구멍을 냄. 바깥은 방사형 사각형 조각(쿼드)으로 채워 구멍을 만듦 */
+  /* 실명 덮개: 화면 고정 검은 막에 캐릭터 키 반지름의 구멍을 냄. 구멍 가장자리는 그림자처럼 바깥쪽으로 점점 짙어지는 띠(페더)로 처리 */
   updateBlind() {
     let g = this.blindG,
       scene = this.scene,
@@ -4199,19 +4207,42 @@ class SimView {
       cx = p.x - cam.worldView.x,
       cy = p.y - cam.worldView.y,
       r = c.hitH,
+      F = r * 0.5, // 그림자 띠 두께 (구멍 가장자리에서 바깥으로)
+      S = 10, // 띠를 나누는 겹 수
       R = Math.hypot(cam.width, cam.height) * 2,
-      N = 96,
-      inner = [],
-      outer = [];
-    for (let i = 0; i <= N; i++) {
-      let a = (i / N) * Math.PI * 2,
-        ca = Math.cos(a),
-        sa = Math.sin(a);
-      (inner.push({ x: cx + r * ca, y: cy + r * sa }), outer.push({ x: cx + R * ca, y: cy + R * sa }));
+      N = 72,
+      A = 0.94;
+    const ring = (rIn, rOut, alpha) => {
+      let inner = [],
+        outer = [];
+      for (let i = 0; i <= N; i++) {
+        let a = (i / N) * Math.PI * 2,
+          ca = Math.cos(a),
+          sa = Math.sin(a);
+        (inner.push({ x: cx + rIn * ca, y: cy + rIn * sa }),
+          outer.push({ x: cx + rOut * ca, y: cy + rOut * sa }));
+      }
+      g.fillStyle(0, alpha);
+      for (let i = 0; i < N; i++) g.fillPoints([inner[i], inner[i + 1], outer[i + 1], outer[i]], !0);
+    };
+    g.clear();
+    /* 띠: 구멍 쪽은 투명, 바깥으로 갈수록 부드럽게 A 까지 진해짐 (smoothstep) */
+    for (let j = 0; j < S; j++) {
+      let t = (j + 0.5) / S,
+        k = t * t * (3 - 2 * t);
+      ring(r + (F * j) / S, r + (F * (j + 1)) / S, A * k);
     }
-    g.clear().fillStyle(0, 0.94);
-    for (let i = 0; i < N; i++) g.fillPoints([inner[i], inner[i + 1], outer[i + 1], outer[i]], !0);
-    g.lineStyle(2, 16773280, 0.45).strokeCircle(cx, cy, r);
+    ring(r + F, R, A);
+  }
+  /* 루모스 피격 번쩍임: 화면 전체를 밝게 덮었다가 빠르게 사라짐 */
+  updateFlash(now) {
+    let g = this.flashG,
+      cam = this.scene.cameras?.main,
+      dt = now - this.flashAt,
+      a = dt >= 0 && dt < 260 ? 0.85 * (1 - dt / 260) ** 2 : 0;
+    g.clear();
+    if (!cam || a <= 0) return;
+    g.fillStyle(16777215, a).fillRect(0, 0, cam.width, cam.height);
   }
   update(now, dt) {
     for (let v of this.ents.values()) v.update(now);
@@ -4220,6 +4251,7 @@ class SimView {
     for (let [w, v] of this.tornados) v.update(now) || this.tornados.delete(w);
     for (let [o, v] of this.lumos) v.update(now) || this.lumos.delete(o);
     this.updateBlind();
+    this.updateFlash(now);
     for (let v of this.flowers.values()) v.update(now);
     for (let v of this.proj.values()) v.update(dt);
     for (let [v, r] of this.volleys)
@@ -10464,6 +10496,11 @@ window.Rune = {
 .pvp-result .res-ok{margin-top:12px;font:700 14px var(--font);color:var(--text);cursor:pointer;background:#ffffff14;border:1px solid #ffffff2a;border-radius:8px;padding:10px 18px}
 .pvp-result .res-ok:hover{background:#ffffff29}
 body.pvp .settings-panel [data-tg]{opacity:.35;pointer-events:none}
+
+.pause-box{width:min(340px,100%)!important;text-align:center;padding:22px 20px}
+.pause-btns{display:flex;gap:12px;justify-content:center;margin-top:18px}
+.pause-btn{font:800 15px var(--font);color:var(--text);cursor:pointer;background:#ffffff14;border:1px solid #ffffff2a;border-radius:8px;padding:10px 22px}
+.pause-btn:hover,.pause-btn.kb-focus{background:#7ffcf033;border-color:#7ffcf066}
 </style>
   <style id="start-menu-css">@font-face{font-family:SpellSerif;font-weight:100 900;font-style:normal;src:url(data:font/woff2;base64,d09GMgABAAAAABEwABIAAAAAIhAAABDPAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGYFwGyAcgTIGYD9TVEFUKgCBJBEICrRoqHMBNgIkA0QLJAAEIAWEKgcgDAcXJBgkG8Eas6JucVoeEP8zIRORFabhpzlF22JyyxFmO+ckdSEkXqbNzdM861//6ufvFOFnNKfyKEZIMsvD84e/c9/7o6KJEwMLZC2N9rDwxxFPTMcCytYAKX7D89vsPT7CR4H/4ZMGIhMbxEhAkdTGwEXZSxXlW0tUdC7aubtm1azvWldpXxRXrYu71qm2FFpnW18kJtxVVN+F3cRrortfIGZwl4pzEXtBqMle+LW/Tt9eIIBXa6Xt3tl5DDALRaBScdERJnIyezCzc1u7T4gBQoc2KupJBUGlXrigjRHvv3zkC6EDaCOkiN3CmJu2Vuk8zMyajhsEo7TCy7fdKEBMdgAbqOiD5vwyELPc0bwaZKw3164CGRuVDctAjMMK2IbKOjuVZAPIQFuIqaJEqChHOzG/OhOXSD+kHNUFySVgHVj6UAlQN6vrqmh38h9OuFLNjfUNjDemkjhIQjaaBDPlHlqJ3CMg/Kn2atkWgSQg2xQUVQwts9xTzixnh0VUREVUREVUcSrshWXhRFGJFJcgBq9iulegLFeuJgF7p7F6NeAxUtRfF4FSUqJ1IVoR4oFiqpOBhFJAgQGCICppquDH3an5/fQOHyAdp3kAmKhWjzkQH4lACn+wQQR4ppGZIguQkj7dQeyzfUClASVs+EL8qKAPDWRqAUjQlX+4bDkJ4SlIeWhnegeTypMtZFEc1S5SzE1qtZc8wZ+Ai7cd6Bv9Xbqh/GvTARk4d8TRqSRz8nG2TOq9yvuWXyU5X4dg+d/yuSnI+EYrSh1IrRv4rwiKpkRahDeTqbAUGOGgDLYGoM/xvlfKACrph5I0vthw7wY6BIMvH2wMwK+F4+tHE2MiPzzK3w8jGGxxlWW3xYgoqr+YxWAJOX5+AWJu5hSix+HgxZRAnOm7JkSvFG8wi+CKqsksDpta5/dqYpyJ4wFiDGxNYT2cAMs7wwK4IjaXzaJSo5h9fxic8DDClymOwvFwXJw7HixIqwDU91W9wKqXENarauGOrZhSGkSjcSqqJrcSEbYO0TAMo7qGl1aIZqdoQg1hXMuQVd9czw+2uiJZFcDxfdVUsrmMKVjj8dS4LzopVZXQsLcT4rnQ8GCsS7Jk2fEBpUEQyDqaS1PsbIkwJmG8+RkrrhnSBeon/lCN2wqt/n4ByYwx5o7rIuDDlFFpTlI1w/cgGZEyzIO2lz8KMgGcgx8eVWCl1QAPtWKSqVI5ZYgU6ouO3B0aW/v7eB5wwQyBt2IR3ZQXs3cQwgiDoL4I+FaoD1yoJbqsaLgmYaO2FuZs5YWLiwaq/swLvDAcPzXuq9RDRLrqJfyEqO3YyhO3l84+kUJHD36gM00YDA5ZzQPN/FCDGAcUcYiTjpq02b0fzKGUVooMF8YemOVuZgLoMRciStvlrQLvHIIOl9YwsV1bOFp95mNDIvDsQo2n8bBlT7GxfxgqEfV4msrGRkU3oc3YPMMWSFemVS27aBcRnVZHcLX0H1dRun1aqMJAqnWh4xAXN2ENDYIoGjEcTghtyN9tSoH2VkAOuiYBl9VEezSTxS6wjOm7R6SyMxR5YyY3e5sJO2QjRK8Hyg+xJ7Zi94pfGI8TvXy39UCKtVGpRbiwjFJM2Dx0auGq7HR9vZHplnKAO0qjInNQjACFAosFAenT/Si50NP940u30QegGurZtkMD9Zb9OYHtoGkgVkRWXlyqXe1flSw6/mvycXkjPw9fNeDhSXYgfX3VY7EKGq5kWQiitdu0pqX6fDfR0D4OUFoOJia11a5kt01/3co9XyADA/y1MAQ0mdSufRHIJ+5nQL+eGHZevIHz6hmc568R//blvpj1r6bqOZlyguW2kuv+FiCILSP9iRfcdfumrFfDti66Pp+2rvYj24hYC4WmRSDtT6TYBRio3RrI/Tyktbj9W3mK3NlGmSaXLzPXZZ+1P6SeHm7cHuQJqrZjaeRUmnHUgZDlHJjlwXRcHWlDsrqSvlVAui5gOnBnC+UNgoNAtzaU+HXxg5BlqbmhNTXJdRtXUbZhitV0aLURTOD5vL2XmgjQciaybe7VOdwQeNOwt5QxAa5ubm51xJhy3k8mF1LR9EfTIHkr+bZk9aVa8j4drSTbO3Im80mgwCPtcfjTYtDYCm374cl2tlDem7n/QUvc9csvSwI8fmsOv1lPKbk+duyPU8P47+DFt0N5JYMGbVaWLN8+639l3s8+A1gAnFMrn6Z1UyphDl8Pc0EWzFptcVB8cj17995U9dSkh3+2GFDOOJAo5uLifwPy4thYxLnXX7gYxrS/uVr4LTX970BGLmYeGHz3KtVcTH1qrbqWAPF15Ym8matjk+wjTi/92YrfZ/XI2io93y/WMxQyuFzvouzovtR/k2ztWfDfvXJbWdrWzXV7As1G/l8b565vc+ystIYejgfxVZBPu3XJB+eq+89DHOfY7LAdNMIi6B08cnzso8sltrDOcZOPh51dDZpgE6yF2dC74EOBIdcM7cOqt5JOlcpakzce0lFF7LQ8UAIK4Pkpe7YTMC1fH9o70TVQk3ssxI1v97PSy6QG/i2TaG5IcezK8xX+71Hm6Am12Qjc0hnhoadUjLs5ofYuBZDyBDKcRyjIjBe/4GcLGLzh0elA6QE83QRMVg9ITVzrDbaF1Vdf5uFGMA/MBWYAKtMdPpiuiDx8aAlJ5vb0iWjhDIcPa65L/VkPosWTpoZxz+SCl98hUVYvUMXZHtEiTDytGZjAedWw/RlCcLlbDLZPaKpZRV9bj1gk7G9b/E6ZrTEJxaYSxoag8QL9c7pJaAE2UAqMUAWdX88hcKLDbAt6qvO5fcmHw81QITYOboBWuBzwydXAcOfgQMwC4Oe3BuZQvB/HNQU3gX/rFSmIIYCze+e25ecRB13XV/Dnt0jyEim6EFvoea4JMmp8OKE75s8bCmOpslmTN7myPyRoGbvsTP2gm3ZI/de76wU7p+0cUgumz0d1WPTBqU67oUbmuyAZ5aQ7R6Cx4WP6MD5I9w48XeieKQ9bn0BymIMqt7tG+DHNhO4atFt7WlU9O0iU1U592Ap8DHu6Dx1y7CuNdL0loivpaCugLOtXzf1F1P/7XMkCYdmBSkbU9gtINLe1YQ2Ho1tEn8/67oAQTG7UJinExLHXz/VdFLAq3lxHf86LcoSj8/GSdzLvHqOEGoWmPCO0ks5nyBwO/22T7adHnrDruZrPbWHbuQeJXWrMHrLrMW5tDllq7wXeyBsqfxUGVMT9nXGsVSE6iZ9S52FMfRi69hwoC9to6Of6Ke32YffyrHbA1Hf29x8uIWtTe0/TqdGhaAeoPlf0LgPVMSt2xzlvDUTsO+tCWb3GM63JbxqT6oUsflfNU4LHY550/qPMbjWKRZ/sJ7NL8xYIfLneQRhsHBAettYF1RFNbr6vctNXiJQ/j6wgeJI8pIhuYRw+IATBzjSIGPz1YEqX4xqcnOkG2JYLgR3Xnm+QM3hdrgRgtGUXtkM+2kGnUJh3Rrx5sauhFxqJFG0Vbre0QmCc6D98qXugLE0OKwFlohWEMJvfOZI5N4rLfv31F5TJE8A786U/wzDTVfPAk31jYf5vtrDtnFHiVQ2IqTjwG1d9LS64E0s1giyg8wBL6NYvpWVh66vHCcxYDsqBEUz1nXiHEmYk0o2GWFu0ov8pDyc2G0xDp8jwvjCKjH9xmJfDZxDeIShZ+2orDc+qIA8fKnLVqPvWCmEI2krzq3amfbEBycQSB7XA8/2l8MvvkCi7FUyWZs6L5LIQozfj/+5NTcBGu/GUxHWNAr1rkNpgHITP2Cl1U1VLWOJivOGRaYnz1ZZAq2ssSeZtghYs1TbONqyd8vw/DK7/4d7/V9X/HDEj95Ssl94WsTe9VNuWlbpsnblzpkdEA/k8S+XunZ2L4nvKzibfuXNat2T4UcPRxQWS68X/yrbXHbGsDTd75l9evHOqXL5dRuG7NZyRzgMKPdfzVRzQX6r/V/y/3FO8PuQWg7XthK3VoF7eaenFdS4BGsQjciv37dm0JJGsfpwzPnRRvfiL/xqv5C+eHdv6r3xr22nD2urcGHWCBNOo7CWYAYw8LPsF8UmNxlarzMysU6ptmhS1tS76+DK10RormayaiI2dUMWNx8aOg4Xv6rRVq1PNZmKp0Cmt/pyr2zIjf1waKmv8OzLinwZZ6JKfuEhQDmJkcXs9505c4BpQ+5uvCJ/zNEViqp5hYRn6wAAIKEjAcMvWZklRECMfy94/+EEw8iyQs/YhT3Sla8tqlRnaOqWmLD1ZU1gXrc2opTYLW5Jix5SKsVjluML6/l/smNQ+7PT+8HyVF6Ck9dUlfD+l2wMGl+u2wmB95+FL43v2uVY+u4zKC5I2bqzaHKwzi4wCeZHr5dOuauURw2TB0MGj4d9//lH95Tzt1HXr3yHO5a+rLoPJv2LUCcHsEu3pstn9j6VpSmsVQpFmpCVpCkrxAjJR+bUy9hqk/Dr2HU4Y9aTd1BT9Xp60HV4jBjT47ix3TBbHuSfEshCLTx5xen94tvJLrFy+vrqK5xe7yz09uDJrKww2dB66OLHH1bMgsPOSxx3/6eNTS44sWvTLDetPou7lL6mflAjFmep0VvVJBoUVdms9PQGM1SvSEGMQt9f9/osXuAa6/a4VvhC+SCDbgMOqr4a+sBpGdnegocdtb14wCl4LfUF4062jy33OhSvwa+Rdgjdsp69hk3zm2CbyxCle8gY5ypv+lgINAb5SXyMGm554vvK7EApObDXZgKoup/jmaaQK3f1b+CUJ91XZ0LF1RAnDaUATDwEpaKlgVtcx/ilZCluW03pHtmEXC+dofgM8LuvHtykhWYTGZNolnRUd+gbBOX2JZbe331uIJyMIIpqMqBMQuBVLs5gq9m38LimXry+9QWBmw3nFp6rSSCo70x7iYqGrOq/HQWezaSQVjBY8cBlgQV4Q+K7jTQr/yvnnN+Ns4v+aXc4oFjM9D5SAPOh0e8O/2cLjJPI37J3gsbTFYAEsgd7hqF8qjt+4zubOOJwqOYuVAyrAUkoOHPQKn60lFoLkDdmaYjgf0sc5Mghm6ea9SZEbiRSdt0JK7voGITj8UybbLYr0viLVkcg6xc4zc3JiiEyHTIyaWfoe5tcyeg26gCLFc5KFyaaE3TSxEeopTZyef9vHkuXT9J8Gwdq9qWXADg5YBFeGfXyllHgIbAt6Uzwx6fra0EydZqv1MTHqNHqOLlPaTtc1RPuPyqQhslF/sQSESD/VNpHzg2+uYxyWw1lhZ7GGy8ACWAqGPFOib9bIoFFev3ecxzTMB1VwITRAb67HEXtPn7QeZfG7S5/WoHZ2AhCA5GZjlXXfPKb5RzPyA8BH4PYDgN/1bgJE2Zlv5QUAoqEsLFFpzHwFwAIQbIB3tnzLtmZcjX9OMpAogemYi1qMwSQsxwCVXNzTIyIZYEFbUADOeBvv7GbNkGZghQGz7uZ0SGXedApU33SE1a7pVOm8030sCf9pNInRPh+EgBmnFY/UnSNUiyQVTyVOCsWdkUwsP3qWGo2q1JKKsByJZJcu9iNtSUqV09hRVt+yvi0jFQslSbeRKlWr2Qp1pHz8zlIm7UjNKuVbYRlxqR9/3dVqxFNSUUmgkC2OmkWRIhZqst4jP277aCvKToViS0+qfIl0+I0aNZCCU8vJq+opstUhzv1VV61epVVqi6xLRbu6yahkUjtdHDFXvANhiPfmymXx7nQZsz0X1O1gK/g3w/Tt6wvQ85eeJ0PYAB5cP9cOgo/cPEHZDgA=) format('woff2')}
 
@@ -10677,19 +10714,17 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
       const t = ev.target;
       if (t && t.closest && t.closest(`input,textarea,[contenteditable]`)) return;
       /* 훈련장(시작 화면 아님, 대전 아님, 설정·도감 등 창 없음)에서 ESC: 나가기 버튼과 같은 동작 */
+      /* 훈련장·AI 연습에서 ESC: 일시 정지 창 (창이 떠 있으면 아래 모달 처리에서 재개와 같게 동작) */
       if (
         ev.key === `Escape` &&
         !visible() &&
         !guideOpen() &&
-        !document.body.classList.contains(`pvp`) &&
-        !document.querySelector(`.duel-modal:not([hidden])`)
+        !document.querySelector(`.duel-modal:not([hidden])`) &&
+        canPause()
       ) {
-        const x = document.querySelector(`.menu-btn[data-menu="exit"]`);
-        if (x) {
-          ev.preventDefault();
-          x.click();
-          return;
-        }
+        ev.preventDefault();
+        pauseOpenNow();
+        return;
       }
       if (document.querySelector(`.st-keys .wait`)) return;
       const modal = guideOpen();
@@ -10739,6 +10774,47 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
     },
     true,
   );
+  /* ───── 일시 정지 창: 훈련장·AI 연습 모드에서 ESC 또는 우측 상단 나가기 버튼 ─────
+   * "재개" 또는 ESC(창이 떠 있을 때 다시 누름) → 게임 재개, "나가기" → 시작 화면 */
+  const canPause = () => {
+    const s = window.Rune?.scene?.();
+    return !!s && (!document.body.classList.contains(`pvp`) || !!s.pvp?.practice);
+  };
+  let pauseEl = null;
+  const pauseOpen = () => !!pauseEl && !pauseEl.hidden;
+  function ensurePause() {
+    if (pauseEl) return pauseEl;
+    pauseEl = document.createElement(`div`);
+    pauseEl.className = `guide pause-modal`;
+    pauseEl.hidden = true;
+    pauseEl.innerHTML = `<section class="panel guide-box pause-box"><div class="guide-top"><h3>일시 정지</h3><button class="guide-x" tabindex="-1" aria-label="재개">✕</button></div><div class="pause-btns"><button class="pause-btn pause-resume" type="button">재개</button><button class="pause-btn pause-exit" type="button">나가기</button></div></section>`;
+    document.body.appendChild(pauseEl);
+    pauseEl.querySelector(`.guide-x`).addEventListener(`click`, pauseResume);
+    pauseEl.querySelector(`.pause-resume`).addEventListener(`click`, pauseResume);
+    pauseEl.querySelector(`.pause-exit`).addEventListener(`click`, () => {
+      pauseHide();
+      window.Rune?.destroyGame();
+      show();
+    });
+    return pauseEl;
+  }
+  function pauseHide() {
+    if (!pauseEl) return;
+    pauseEl.hidden = true;
+    markKb(null);
+  }
+  function pauseOpenNow() {
+    if (pauseOpen() || !canPause()) return;
+    ensurePause().hidden = false;
+    window.Rune.scene().scene.pause();
+    markKb(pauseEl.querySelector(`.pause-resume`));
+  }
+  function pauseResume() {
+    if (!pauseOpen()) return;
+    pauseHide();
+    const s = window.Rune?.scene?.();
+    if (s && s.scene.isPaused()) s.scene.resume();
+  }
   /* 싱글/멀티에서 대전이 시작되면 시작 화면을 치움 */
   window.addEventListener(`rune:match-start`, () => {
     hide();
@@ -10747,6 +10823,7 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   /* 나가기: 게임 화면을 없애고 시작 화면으로 */
   document.addEventListener(`click`, (ev) => {
     if (ev.target.closest && ev.target.closest(`.menu-btn[data-menu="exit"]`)) {
+      if (canPause()) return pauseOpenNow();
       window.Rune?.destroyGame();
       show();
     }
