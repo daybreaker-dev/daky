@@ -3606,7 +3606,7 @@ class PracticeMatch extends DuelMatch {
     (nm && (nm.textContent = lvName), sm.length > 1 && (sm[1].textContent = `AI`));
     (this.ui.update(),
       scn.bus.emit(`log`, {
-        text: `AI 연습 모드(${scn.aiLevel === `hard` ? `어려움` : `보통`})를 시작합니다 (3판 2선승)`,
+        text: `AI 연습 모드(${scn.aiLevel === `hard` ? `어려움` : `쉬움`})를 시작합니다 (3판 2선승)`,
       }),
       this.startRound(1));
   }
@@ -3671,7 +3671,7 @@ function DuelUI(e) {
   ((root.className = `guide duel-modal`), (root.hidden = !0), document.body.appendChild(root));
   root.innerHTML =
     `<section class="panel guide-box settings-panel duel-box"><div class="guide-top"><h3><span class="d-t-d">결투</span><span class="d-t-s">싱글 플레이</span><span class="d-t-m">멀티 플레이</span></h3><button class="guide-x" tabindex="-1" aria-label="닫기">✕</button></div>` +
-    `<button class="duel-ai" data-lv="normal" type="button"><b>연습 모드 · 보통</b></button><button class="duel-ai" data-lv="hard" type="button"><b>연습 모드 · 어려움</b></button><div class="duel-or">또는 온라인 결투</div>` +
+    `<button class="duel-ai" data-lv="easy" type="button"><b>연습 모드 · 쉬움</b></button><button class="duel-ai" data-lv="hard" type="button"><b>연습 모드 · 어려움</b></button><div class="duel-or">또는 온라인 결투</div>` +
     `<div class="d-code"><label class="duel-lbl">결투 코드</label><div class="duel-row"><input class="duel-code" maxlength="24" autocomplete="off" spellcheck="false" placeholder="상대와 같은 코드를 입력 (예: 1234)"><button class="duel-go">입장</button></div></div>` +
     `<div class="duel-msg"></div></section>`;
   let q = (s) => root.querySelector(s),
@@ -3748,7 +3748,7 @@ function DuelUI(e) {
   /* 연습 모드: 접속 중이던 연결이 있으면 끊고, 서버 없이 AI 와 바로 시작 */
   let practice = (lv) => {
     if (!scn() || scn()?.pvp) return;
-    ((scn().aiLevel = lv === `hard` ? `hard` : `normal`),
+    ((scn().aiLevel = lv === `hard` ? `hard` : `easy`),
       cancel(),
       (state = `playing`),
       (root.hidden = !0),
@@ -6790,7 +6790,9 @@ const SIMCORE = (() => {
         if (x >= s.x && x <= s.x + s.w && s.y >= y - 4 && (best === null || s.y < best)) best = s.y;
       return best;
     },
-    /** 루모스 매 틱: 가장 가까운 상대 쪽으로 speed 만큼 이동 (상대가 없으면 조준 방향 직진). 상대 판정 사각형이 빛의 범위 원에 닿으면 폭발 */
+    /** 루모스 매 틱: 가장 가까운 상대 쪽으로 speed 만큼 이동 (없으면 조준 방향 직진).
+     *  이동 구간을 투사체처럼 훑어서 상대 판정 사각형에 닿으면 폭발(endLumos), 반사 장벽에 닿으면 반사 (팀이 바뀌어 원래 시전자 쪽으로 돌아감).
+     *  가시벽은 루모스를 막지 않으므로 통과 */
     stepLumos(o, dt) {
       const foes = this.targetsOf(o.team).filter((t) => t.alive);
       let target = null,
@@ -6798,9 +6800,11 @@ const SIMCORE = (() => {
       for (const t of foes) {
         const c = t.center(),
           d = Math.hypot(c.x - o.x, c.y - o.y);
-        if (d < best) ((best = d), (target = c));
+        if (d < best) ((best = d), (target = t));
       }
-      const step = o.speed * dt;
+      const x0 = o.x,
+        y0 = o.y,
+        step = o.speed * dt;
       if (target && best > 0) {
         const m = Math.min(step, best);
         o.x += ((target.x - o.x) / best) * m;
@@ -6809,8 +6813,45 @@ const SIMCORE = (() => {
         o.x += o.dx * step;
         o.y += o.dy * step;
       }
-      for (const t of foes)
-        if (circleHitsRect(o.x, o.y, o.r, t.hitRect())) return this.endLumos(o, false);
+      const endX = o.x,
+        endY = o.y;
+      const hits = [];
+      for (const t of foes) {
+        const k = segRect(x0, y0, endX, endY, t.hitRect(), o.r);
+        if (k !== null) hits.push({ t: k, type: "target", obj: t });
+      }
+      if (!o.reflected)
+        for (const b of this.barriers) {
+          if (!b.active || b.team === o.team) continue;
+          const bk = b.segHit(x0, y0, endX, endY, o.r * 0.5);
+          if (bk !== null) hits.push({ t: bk.t, type: "barrier", obj: b, nx: bk.nx, ny: bk.ny });
+        }
+      if (hits.length === 0) return;
+      hits.sort((a, c) => a.t - c.t);
+      const h = hits[0],
+        hx = x0 + (endX - x0) * h.t,
+        hy = y0 + (endY - y0) * h.t,
+        mv = Math.hypot(endX - x0, endY - y0) || 1,
+        ux = (endX - x0) / mv,
+        uy = (endY - y0) / mv;
+      o.x = hx;
+      o.y = hy;
+      if (h.type === "barrier") {
+        // 반사: 법선 기준으로 꺾고 팀을 바꿈 → 이제 원래 시전자(반대편)를 향해 날아감
+        const dn = ux * h.nx + uy * h.ny;
+        o.dx = ux - 2 * dn * h.nx;
+        o.dy = uy - 2 * dn * h.ny;
+        o.dirX = o.dx;
+        o.dirY = o.dy;
+        o.angle = Math.atan2(o.dy, o.dx);
+        o.reflected = true;
+        o.team = h.obj.team;
+        o.color = h.obj.color;
+        h.obj.reflections++;
+        this.emit("barrier:reflect", { barrier: h.obj, proj: o, x: hx, y: hy });
+        return;
+      }
+      this.endLumos(o, false);
     },
     /** 루모스 종료: silent 이 아니면 범위 안의 상대를 실명시킴 (피해 없음). 연출은 lumos:end 이벤트로 */
     endLumos(o, silent) {
@@ -7050,16 +7091,18 @@ const RUNEAI = (() => {
     beamVyWide: 220, // 굵은 번개(폭풍 번개)용
     cornerPatience: 0.3, // 구석에 몰린 채 이만큼(초) 지나면 상대를 지나쳐 빠져나가 구도를 뒤집음
     smart: false, // 어려움 전용 판단(정밀 선도 조준·정밀 회피·빈틈 공격·고위 마법 예측 방어·후퇴 대시)
+    lateDodge: false, // 어려움 전용 늦은 회피(화면의 번개 예고가 떨어지는 순간에 맞춰 대시·점프)
   };
 
-  /** 난이도: 보통 = 위의 기본값 그대로. 어려움 = 같은 규칙(치트 없음) 안에서 더 빠르고 정확하며 판단 항목이 많음 */
+  /** 난이도: 쉬움 = 위의 기본값 그대로. 어려움 = 같은 규칙(치트 없음) 안에서 더 빠르고 정확하며 판단 항목이 많음 */
   const AI_LEVELS = {
-    normal: {},
+    easy: {},
     hard: {
       smart: true,
+      lateDodge: true,
       thinkInterval: 0.05,
-      reactionDelay: 0.2,
-      keyInterval: 0.2,
+      reactionDelay: 0.15,
+      keyInterval: 0.15,
       mistakeChance: 0.008,
       dodgeSkill: 0.97,
       nearRange: 230,
@@ -7134,13 +7177,14 @@ const RUNEAI = (() => {
       myT: 0,
       noAttackUntil: 0,
       search: null,
+      temper: null, // 현재 성향 이름 (상황에 따라 바뀜)
+      feintAt: 0,
+      temperCand: null,
+      temperCandAt: 0,
       breakout: null,
       cornerAt: null,
       insTry: null,
       insMiss: 0,
-      fkLen: 0,
-      fkAt: 0,
-      foeKeyMs: 250,
       lastCastAt: new Map(),
       foeCasts: [],
       seen: null,
@@ -7233,22 +7277,6 @@ const RUNEAI = (() => {
     const foeTypingKey = () => {
       if (!canSee() || !foe.input || !foe.input.buffer.length) return null;
       return foe.input.buffer[0];
-    };
-    const foeTypingLen = () => (foe.input && canSee() ? foe.input.buffer.length : 0);
-    /** 상대가 입력 중인 마법이 몇 키 남았는지(가장 가까운 후보 기준, 0.5초짜리 간파를 막바지에 맞춰 누르는 데 씀). 모르면 null */
-    const foeKeysLeft = () => {
-      if (!canSee() || !foe.input || !foe.input.buffer.length) return null;
-      const b = foe.input.buffer.join(""),
-        mk = foe.input.buffer[0];
-      let best = null;
-      for (const sp of spells) {
-        const cb = sp.combo;
-        if (cb[0] === mk && cb.length > b.length && cb.startsWith(b)) {
-          const left = cb.length - b.length;
-          if (best == null || left < best) best = left;
-        }
-      }
-      return best;
     };
     /** 해당 속성의 마법 간파를 '알아챘는가' — 처음 본 뒤 reactionDelay 가 지나야 앎 */
     const foeStealAttr = (k, now) => {
@@ -7418,11 +7446,22 @@ const RUNEAI = (() => {
     };
 
     /* ───── 위험 감지 (날아오는 투사체·폭발 예고·안개) ───── */
+    /** 내 반사 장벽이 이 발사체의 남은 경로를 막는가 (막으면 되돌려 줄 것이므로 피할 필요 없음) */
+    const ownBarrierCovers = (p) => {
+      const len = p.range - p.traveled;
+      return sim.barriers.some(
+        (b) =>
+          b.active &&
+          b.team === me.team &&
+          b.segHit(p.x, p.y, p.x + p.dirX * len, p.y + p.dirY * len, p.radius * 0.5) !== null,
+      );
+    };
     function hazards(now) {
       const hz = { proj: [], areas: [], beams: [], fog: null, volley: null },
         r = me.hitRect();
       for (const p of sim.projectiles) {
         if (!p.alive || p.team === me.team) continue;
+        if (cfg.smart && ownBarrierCovers(p)) continue; // 어려움: 내 장벽이 되돌릴 발사체는 피하지 않음
         const L = Math.min(p.speed * 1.5, p.range - p.traveled);
         if (L <= 0) continue;
         const k = segRect(p.x, p.y, p.x + p.dirX * L, p.y + p.dirY * L, r, p.radius * 0.6);
@@ -7537,6 +7576,47 @@ const RUNEAI = (() => {
         S.noJumpUntil = now + ms(0.9);
       }
     }
+    /* ───── 상황 → 성향 ─────
+     * 상황: 위험(내가 몰림) / 우세(상대가 몰림) / 균형(그 밖)
+     * 성향: 위험→수비형, 우세→공격형, 균형→견제형. 성향은 거리 구간(near/far)과 마법 점수 보정을 정함.
+     * 성향이 바뀌는 것은 상황이 0.8초 이상 이어질 때만 (위험은 즉시). 값이 떨면서 오락가락하는 것을 막기 위함 */
+    const TEMPER = {
+      aggressive: { near: -70, far: -70, attack: 6, defense: -4, ranged: 0 }, // 가까이 붙어 몰아침
+      defensive: { near: 70, far: 70, attack: -4, defense: 8, ranged: 0 }, // 거리 벌리고 방어 마법 우선
+      kite: { near: 60, far: 20, attack: 0, defense: 0, ranged: 6 }, // 적당히 떨어져 원거리 마법으로 견제
+    };
+    function situation(L, now) {
+      const myH = hpF(me),
+        foeH = hpF(foe);
+      const danger =
+        myH < 0.4 ||
+        foeTypingKey() === "4" ||
+        (me.mana < 40 && foe.mana >= 60) ||
+        (myH + 0.25 < foeH && myH < 0.6);
+      if (danger) return "danger";
+      const locked = foe.spellLockUntil > now || !sim.flags(foe).canCast;
+      const advantage =
+        (L.vis && locked) ||
+        (foeH < 0.35 && myH >= 0.5) ||
+        (myH >= foeH + 0.3 && foe.mana < 20 && me.mana >= 60);
+      return advantage ? "advantage" : "even";
+    }
+    function temper(L, now) {
+      const sit = situation(L, now);
+      const want = sit === "danger" ? "defensive" : sit === "advantage" ? "aggressive" : "kite";
+      if (S.temper == null) S.temper = want;
+      else if (want !== S.temper) {
+        if (S.temperCand !== want) {
+          S.temperCand = want;
+          S.temperCandAt = now;
+        }
+        if (want === "defensive" || now - S.temperCandAt >= ms(0.8)) {
+          S.temper = want;
+          S.temperCand = null;
+        }
+      } else S.temperCand = null;
+      return TEMPER[S.temper];
+    }
     function baselineMove(L, now) {
       if (!L.vis && !(myFog() && sim.isCloaked(me) && L.known)) return searchMove(L, now);
       S.search = null;
@@ -7546,6 +7626,9 @@ const RUNEAI = (() => {
         near += 130;
         far += 170;
       }
+      const T = temper(L, now); // 성향에 따라 거리 구간을 밀어냄 (-: 가까이, +: 멀리)
+      near += T.near;
+      far += T.far;
       const fog = myFog();
       let mv;
       if (fog && sim.isCloaked(me) && L.d > 160) {
@@ -7899,6 +7982,25 @@ const RUNEAI = (() => {
         S.noJumpUntil = now + ms(0.5);
       }
     }
+    /* 어려움 전용 늦은 회피: 화면에 이미 떠 있는 상대 번개(발동 예고)가 내 자리에 떨어지는 순간에 맞춰 대시·점프로 빠짐.
+     * 상대가 무슨 마법을 입력 중인지는 보지 않음 (화면에 보이는 예고만 사용). 발동 직전 마지막 판단 시점(반응 지연)에 맞춰 결정 */
+    function lateDodge(d, L, hz, now) {
+      if (!cfg.lateDodge || S.typing || now < S.feintAt) return;
+      if (d.dash || d.jump || pending("dash") || pending("jump")) return;
+      const lo = cfg.reactionDelay - 0.1,
+        hi = cfg.reactionDelay + 0.05;
+      const hit = hz.beams.find((h) => h.left >= lo && h.left <= hi && h.hit(h.r));
+      if (!hit || rng() > 0.7) return;
+      S.feintAt = now + ms(0.8);
+      const away = me.x >= hit.b.caster.x ? 1 : -1; // 번개 발사자에게서 멀어지는 쪽
+      if (canJump() && now >= S.noJumpUntil && rng() < 0.5) {
+        d.jump = true;
+        S.noJumpUntil = now + ms(0.9);
+      } else if (canDash(now)) {
+        d.dash = true;
+        d.moveX = away;
+      }
+    }
     function applyHazards(d, L, hz, now) {
       const delay = cfg.reactionDelay;
       /* 폭발 예고: 범위 밖으로 벗어나기 (걸음으로 모자라면 대시) */
@@ -7946,7 +8048,6 @@ const RUNEAI = (() => {
         fHp = hpF(foe),
         d = L.d,
         fTyKey = foeTypingKey(),
-        fTyLen = foeTypingLen(),
         guard = foeGuardLeft(now) > 300;
       const threat = hz.proj.length > 0 || hz.areas.length > 0,
         foeAct = recent(2.5) > 0 || fTyKey !== null;
@@ -7956,12 +8057,13 @@ const RUNEAI = (() => {
         hiRecent = recent(4, (c) => c.hi) > 0 || fTyKey === "4";
       const fogged = !L.vis;
       const punish = cfg.smart && foe.spellLockUntil > now ? 10 : 0; // 상대가 입력 실패로 잠겨 있으면 공격 기회
-      const bigComing = cfg.smart && fTyKey === "4" && fTyLen >= 2 && d < 760; // 상대가 고위 마법을 입력 중
+      const bigComing = cfg.smart && fTyKey === "4" && d < 760; // 상대가 고위 마법을 입력 중
       // 상대가 마법을 쓸 수 있는 상태인지 (침묵·검 변신 중이면 false: 마나가 있어도 시전 불가)
       const foeCasts = sim.flags(foe).canCast;
       const closeThreat = L.vis && d < 450 && foeCasts && foe.mana >= 15; // 상대가 코앞에서 마법을 쓸 수 있는 상태 (아직 안 쐈어도)
       const emergency = myHp < 0.4 && (threat || foeAct);
       if (S.recovering && !emergency) return null;
+      const T = temper(L, now); // 현재 성향 (수비형이면 방어 마법 가산, 공격형이면 공격 마법 가산)
       const sol = {},
         aim = (sp) => sol[sp.id] || (sol[sp.id] = aimSolution(sp, L));
       const blind =
@@ -7982,6 +8084,13 @@ const RUNEAI = (() => {
         return base + mod;
       };
       const vy = Math.abs(S.foeV.y);
+      // 토네이도는 지면을 따라 굴러가는 투사체: 상대가 같은 지면 높이에 있고, 내가 상대 쪽을 보고 있을 때만 쏨
+      // 날아오는 상대 발사체: 투사체(내 쪽으로 오는 것), 루모스(900px 안). 화면에 보이는 것만 씀
+      const incomingFoeShot = () =>
+        sim.projectiles.some(
+          (p) => p.alive && p.team !== me.team && !p.reflected && (me.x - p.x) * p.dirX > 0 && Math.abs(me.x - p.x) < 900
+        ) || sim.lumos.some((o) => o.active && o.team !== me.team && Math.abs(me.x - o.x) < 900);
+      const groundLine = () => Math.abs(foe.y - me.y) < 40 && L.dir === ((me.facing ?? 1) >= 0 ? 1 : -1);
       /* 압박: 최근 3초간 상대가 퍼부은 마법의 예상 피해/초. 키 입력에는 시간이 걸리므로(4키 1.2초, 고위 7키 2.1초)
        * 압박받는 중에 긴 마법을 입력하면 끝내기 전에 쓰러짐 → 입력 시간 동안 맞을 피해를 따져서 고름 */
       let press = 0;
@@ -8004,6 +8113,19 @@ const RUNEAI = (() => {
         if (!beamStable(sp, a)) return 0; // 비스듬한 선은 상대가 옆으로 움직이면 빗나감
         return sc - (vy * w > (wide ? cfg.beamVyWide : cfg.beamVyNarrow) ? (wide ? 14 : 24) : 0); // windup 동안 많이 뜨거나 떨어질 상대(점프 중)는 빗나가기 쉬움
       };
+      /* 어려움 전용 판단 보조: 시전 시간, 화면의 위협이 지정한 시간 구간 안에 닿는지, 내 무적 남은 시간 */
+      const castSecOf = (sp) => sp.combo.length * cfg.keyInterval;
+      const castMs = (sp) => ms(castSecOf(sp));
+      const incomingIn = (lo, hi) =>
+        hz.beams.some((h) => h.left >= lo && h.left <= hi) ||
+        hz.areas.some((a) => a.left >= lo && a.left <= hi) ||
+        hz.proj.some((q) => q.tti >= lo && q.tti <= hi);
+      const myGuardMs = () => {
+        let r = 0;
+        for (const b of me.buffs.map.values())
+          if (b.spell.kind === `guard` || b.tags.includes(`invulnerable`)) r = Math.max(r, b.expiresAt - now);
+        return r;
+      };
       const fin = (dmg, mult = 1.1) => (fHp * foe.maxHp <= dmg * mult ? 16 : 0); // 마무리 가능하면 가산
       const SC = {
         rockThrow: () =>
@@ -8013,10 +8135,13 @@ const RUNEAI = (() => {
         lightning: () => beam(byId.lightning, 600, 50, fin(35)),
         explosion: () =>
           guard || !L.vis || d > 600 ? 0 : (fSpeed < 170 || near2 ? 46 : 22) + (near2 ? 6 : 0),
-        skySlash: () =>
-          me.mana < cost(byId.skySlash) + 22
-            ? 0
-            : atk(byId.skySlash, 520, 58, fin(60) + (near2 ? 6 : 0)),
+        skySlash: () => {
+          if (me.mana < cost(byId.skySlash) + 22) return 0;
+          if (!cfg.smart) return atk(byId.skySlash, 520, 58, fin(60) + (near2 ? 6 : 0));
+          // 어려움: 가까울수록 세 갈래가 모두 맞아 최대 90. 기대 피해(거리별)로 마무리를 판단하고, 상태이상(속박·기절·실명) 상대에겐 가까이서 가산
+          const est = near2 ? 90 : d < 400 ? 60 : 30;
+          return atk(byId.skySlash, 520, 58, fin(est) + (near2 ? 6 : 0) + (foeWeak && near2 ? 12 : 0));
+        },
         stormBolt: () =>
           me.mana < cost(byId.stormBolt) + 15 ? 0 : beam(byId.stormBolt, 850, 66, fin(65)),
         grandExplosion: () =>
@@ -8026,24 +8151,34 @@ const RUNEAI = (() => {
         magicShield: () =>
           me.shield || fogged
             ? 0
+            : cfg.smart && incomingIn(castSecOf(byId.magicShield) * 0.8, castSecOf(byId.magicShield) + 1.2)
+              ? 60
             : (threat || foeAct || closeThreat || myHp < 0.7 || bigComing) && (L.vis || threat)
               ? 44 + (myHp < 0.5 ? 12 : 0) + (closeThreat ? 4 : 0)
               : 0,
         instantGuard: () => {
+          if (cfg.smart && incomingIn(castSecOf(byId.instantGuard) * 0.8, castSecOf(byId.instantGuard) + 0.6)) return 70;
           const big = hz.areas.find((h) => h.left > 1.0 && h.left < 2.6);
           if (big) return 62;
           if (bigComing && myHp < 0.75 && foeCasts && foe.mana >= 55) return 56;
           return myHp < 0.4 && (hiRecent || (foeCasts && foe.mana >= 40 && d < 620)) ? 58 : 0;
         },
-        reflectBarrier: () =>
-          barrierActive() || !L.vis || d < 150 || d > 800 || projRecent < 1
-            ? 0
-            : 40 + (projRecent > 1 ? 8 : 0),
-        fog: () => (myFog() || !L.vis || myHp > 0.5 || !(threat || foeAct) ? 0 : 42),
+        reflectBarrier: () => {
+          if (barrierActive() || !L.vis || d < 150 || d > 800) return 0;
+          // 어려움: 상대가 입력을 시작했거나 날아오는 상대 발사체(투사체·토네이도·루모스)가 있으면, 상대를 마주 본 상태에서 미리 세움
+          if (cfg.smart && L.dir === ((me.facing ?? 1) >= 0 ? 1 : -1) && (foeTypingKey() !== null || incomingFoeShot()))
+            return 52 + (projRecent > 1 ? 8 : 0);
+          return projRecent < 1 ? 0 : 40 + (projRecent > 1 ? 8 : 0);
+        },
+        fog: () => {
+          if (myFog() || !L.vis) return 0;
+          if (cfg.smart && projRecent >= 1 && d > 350 && myHp <= 0.6) return 50; // 어려움: 원거리 공격 중 회복이 필요하면 안개로 숨어 조준을 뺏음
+          return myHp > 0.5 || !(threat || foeAct) ? 0 : 42;
+        },
         haste: () =>
           hasBuff("haste") || !L.vis || d > 950 || me.mana < cost(byId.haste) + 30
             ? 0
-            : 36 + (d > 480 ? 4 : 0),
+            : 36 + (d > 480 ? 4 : 0) + (cfg.smart && S.temper === `aggressive` && d > 300 ? 8 : 0) + (cfg.smart && S.temper === `defensive` ? 8 : 0), // 어려움: 우세하면 추격, 위험하면 도주용으로 가속
         arcaneMight: () =>
           hasBuff("arcaneMight") ||
           !L.vis ||
@@ -8051,13 +8186,17 @@ const RUNEAI = (() => {
           myHp < 0.35 ||
           me.mana < cost(byId.arcaneMight) + 28
             ? 0
-            : 40,
-        thornWall: () =>
-          guard || !L.vis || d > 340 ? 0 : (d < 240 ? 52 : 44) + (S.closing ? 4 : 0),
+            : 40 + (cfg.smart && S.temper === `aggressive` ? 8 : 0), // 어려움: 우세할 때 강화 후 큰 공격
+        thornWall: () => {
+          if (guard || !L.vis || d > 340) return 0;
+          if (cfg.smart && fTyKey === "4") return 64; // 어려움: 상대가 고위 마법(첫 키 4)을 입력 중이면 상대 쪽에 솟는 벽으로 조준을 방해
+          if (cfg.smart && Math.min(foe.x - env.arenaMin, env.arenaMax - foe.x) < 300) return 56; // 어려움: 상대가 벽 쪽에 몰려 있으면 가둠
+          return (d < 240 ? 52 : 44) + (S.closing ? 4 : 0);
+        },
         natureBind: () => {
           const sp = byId.natureBind,
             R = me.hitH * sp.radiusMul;
-          return guard || !L.vis || me.mana < cost(sp) + 20 || d > R + 170
+          return guard || !L.vis || me.mana < cost(sp) + 20 || d > R + 170 || (cfg.smart && foe.buffs.hasTag(`root`))
             ? 0
             : (d < R ? 78 : 70) + (Math.abs(S.foeV.x) < 120 ? 6 : 0) + fin(20);
         },
@@ -8066,12 +8205,12 @@ const RUNEAI = (() => {
       SC.cheonyeojubak = () =>
         guard || !L.vis || sim.isSwordForm(me) || d > 400 || me.mana < cost(byId.cheonyeojubak) + cfg.manaFloor
           ? 0
-          : 58 + (d < 240 ? 8 : 0) + (foe.mana < 50 ? 8 : 0); // 상대 마나가 적으면 마법 방어를 못 하므로 변신 이득이 큼
+          : 58 + (d < 240 ? 8 : 0) + (foe.mana < 50 ? 8 : 0) + (cfg.smart && S.temper === `aggressive` ? 8 : 0) + (cfg.smart && foe.mana < 30 ? 6 : 0); // 상대 마나가 적으면 마법 방어를 못 하므로 변신 이득이 큼
       /* 심판자: 골렘이 없고 상대가 중거리(200~650px)에 있을 때 소환 (골렘이 상대를 쫓아 싸움) */
       SC.judgment = () =>
         guard || !L.vis || d < 200 || d > 650 || me.mana < cost(byId.judgment) + cfg.manaFloor || sim.golemOf(me)
           ? 0
-          : 62 + (fSpeed < 170 ? 4 : 0) + (me.mana >= 120 ? 4 : 0);
+          : 62 + (fSpeed < 170 ? 4 : 0) + (me.mana >= 120 ? 4 : 0) + (cfg.smart && (me.x - foe.x) * S.foeV.x > 0 ? 6 : 0);
       for (const k of ["1", "2", "3"]) {
         const id = "insight" + k;
         SC[id] = () => {
@@ -8082,15 +8221,7 @@ const RUNEAI = (() => {
           } // 눌렀는데 0.8초 안에 아무것도 못 가로챔 = 헛방
           const missPen = Math.min(40, S.insMiss * 10);
           if (cfg.smart && (!foeCasts || foe.mana < 12)) return 0; // 상대가 마나가 없으면 가로챌 마법도 없음   // 세 입력은 쿨타임·효과를 공유
-          if (fTyKey === k && fTyLen >= 1 && fTyLen <= 3) {
-            // 상대가 입력 중: 내가 마지막 키를 누를 때까지 상대의 시전이 끝나지 않을 때만 의미 있음 (이미 늦었으면 헛방)
-            const left = foeKeysLeft();
-            if (
-              left != null &&
-              left * S.foeKeyMs >= ms(cfg.reactionDelay + 3 * cfg.keyInterval) - 50
-            )
-              return 58 - missPen;
-          }
+          if (fTyKey === k) return 50 - missPen; // 첫 키만 보임: 같은 속성 키로 입력이 시작되면 간파를 걸어 둠 (남은 길이는 모름, 헛방이면 missPen 으로 줄어듦)
           const n = recent(9, (c) => c.key === k);
           /* 같은 속성을 연달아 쓰는 상대: 다음 시전 시각을 (마지막 시전 + 지난 간격)으로 예상해, 키 3개를 입력해 둔 채 기다리다
            * 상대가 입력을 시작하면 마지막 키를 눌러 0.5초 창을 막바지에 겹침 (너무 일찍 시작해 제한시간에 쫓기지 않게 시작 시각도 맞춤) */
@@ -8227,7 +8358,7 @@ const RUNEAI = (() => {
           case "tornado":
             // 땅에서 좌우로 굴러가는 회오리: 상대가 같은 높이 근처에 있을 때, 이미 둔화 중이면 아낌
             return () =>
-              guard || !L.vis || d < lo || d > (hi ?? 720) || lowMana || foe.buffs.map.has("slow")
+              guard || !L.vis || d < lo || d > (hi ?? 720) || lowMana || foe.buffs.map.has("slow") || !groundLine()
                 ? 0
                 : B(d < 420 ? 56 : 46);
           case "lumos":
@@ -8238,8 +8369,10 @@ const RUNEAI = (() => {
                 : B(60);
           case "flowerField":
             // 꽃밭: 회복용. 체력이 낮고 당장 위협이 없을 때 사용
-            return () =>
-              myHp < 0.6 && !threat && !closeThreat ? B(30) : myHp < 0.8 && !threat ? B(14) : 0;
+            return () => {
+              if (cfg.smart && !threat && !foeAct && myHp < 0.85) return B(34); // 어려움: 상대가 조용할 때 회복 자리 확보
+              return myHp < 0.6 && !threat && !closeThreat ? B(30) : myHp < 0.8 && !threat ? B(14) : 0;
+            };
           case "cleanse":
             // 상태이상 대응: 실명 중이면 해제를 우선, 이동 불가·침묵이면 더 우선
             return () =>
@@ -8268,8 +8401,24 @@ const RUNEAI = (() => {
         let s = f();
 
         if (s <= 0) continue;
+        if (sp.category === `attack`) s += T.attack;
+        else if (sp.category === `defense`) s += T.defense;
+        if (T.ranged && sp.category === `attack` && (sp.kind === `projectile` || sp.kind === `hitscan`) && d >= 350)
+          s += T.ranged; // 견제형: 멀리서 던지는 직선 마법 선호
         if (punish && sp.category === `attack`) s += punish;
         if (foeWeak && sp.category === `attack`) s += 6;
+        if (cfg.smart && sp.category === `attack` && !sim.flags(foe).canCast) s += 6; // 어려움: 상대가 침묵(검 변신 포함)이면 반격 마법이 없음
+        if (cfg.smart && foe.buffs.has(`haste`) && sp.category === `attack`) {
+          if (sp.kind === `projectile` || sp.kind === `hitscan`) s -= 6; // 상대가 가속 중이면 직선 공격은 빗나가기 쉬움
+          if (sp.kind === `area`) s += 6; // 범위 공격으로 길을 막음
+        }
+        if (cfg.smart && foe.buffs.has(`arcaneMight`)) {
+          if (sp.category === `attack` && d < 300) s -= 6; // 상대 강화 중에는 가까이 붙지 않음
+          if (sp.id === `reflectBarrier`) s += 8; // 상대 발사체가 커지므로 반사 장벽을 미리 준비
+        }
+        if (cfg.smart && sp.category === `attack` && foe.buffs.hasTag(`root`) && (sp.kind === `projectile` || sp.kind === `hitscan`))
+          s += 8; // 속박된 상대는 움직이지 못해 직선 공격이 확실히 맞음
+        if (cfg.smart && sp.category === `attack` && castMs(sp) <= myGuardMs()) s += 8; // 무적 중에 끝나는 공격 (무적이 끝나기 전에 반격)
         if (L.vis && d < 650) {
           const commit =
               sp.combo.length * cfg.keyInterval +
@@ -8381,12 +8530,9 @@ const RUNEAI = (() => {
           limit = (me.input?.effTimeout ?? timeoutMs) - 150;
         let go = true;
         if (sp.kind === "counter") {
-          const k = sp.counterAttr,
-            left = foeKeysLeft();
-          go =
-            !L.vis ||
-            (foeTypingKey() === k && left != null && left >= 1 && left * S.foeKeyMs <= 420);
-        } // 지속 0.5초: 상대 시전이 한 키 남았을 때 눌러야 막바지에 겹침
+          const k = sp.counterAttr;
+          go = !L.vis || foeTypingKey() === k; // 첫 키만 보임: 같은 속성 키로 시작하면 발동 (남은 키 수는 모름)
+        }
         else if (sp.kind === "bind") {
           go = L.vis && L.d <= me.hitH * sp.radiusMul + 170;
         } else if (needsFacing(sp) && (sp.kind === "projectile" || sp.kind === "hitscan")) {
@@ -8439,6 +8585,46 @@ const RUNEAI = (() => {
     }
 
     /* ───── 평가(0.1초마다) → 지연 큐 → 실행 ───── */
+    /** 어려움: 내 반사 장벽은 조준 방향을 따라가고, 조준은 이동 방향(수평)과 위·아래 입력(수직)으로 정해짐.
+     *  그래서 장벽이 막을 날아오는 상대 발사체(투사체·루모스)가 있을 때는 그 방향으로 조준이 향하도록 이동·위아래 입력을 맞춤.
+     *  맞은편으로 물러나는 이동과 대시만 막고, 앞으로의 접근·좌우 조절·점프는 그대로 허용. 폭발·번개처럼 장벽이 못 막는 위협이 있으면 기존대로 피함 */
+    function barrierAim(d, L, hz) {
+      if (!cfg.smart || !L.vis || !L.known || !barrierActive() || S.typing || d.cast) return;
+      if (hz.areas.length || hz.beams.length) return;
+      const c = me.center();
+      const shots = [
+        ...sim.projectiles.filter((p) => p.alive && p.team !== me.team && !p.reflected && ownBarrierCovers(p)),
+        ...sim.lumos.filter((o) => o.active && o.team !== me.team),
+      ];
+      if (shots.length === 0) return;
+      let s = shots[0],
+        best = Infinity;
+      for (const q of shots) {
+        const dd = Math.hypot(q.x - c.x, q.y - c.y);
+        if (dd < best) ((best = dd), (s = q));
+      }
+      const dx = s.x - c.x,
+        dy = s.y - c.y;
+      const ax = Math.abs(dx) >= Math.abs(dy) * 0.4 ? Math.sign(dx) : 0, // 수평 조준 (이동 방향과 같음)
+        ay = Math.abs(dy) >= Math.abs(dx) * 0.4 ? Math.sign(dy) : 0; // 수직 조준 (아래가 +)
+      if (ax !== 0 && d.moveX === -ax) d.moveX = 0; // 맞은편으로 물러나면 장벽이 등 쪽으로 감
+      if (ax === 0) d.moveX = 0; // 위·아래로 조준할 때는 수평 이동이 섞이면 조준이 틀어짐
+      d.aimY = ay;
+      if (d.dash && (d.moveX === -ax || (d.moveX === 0 && (me.facing ?? 1) === -ax))) d.dash = false;
+    }
+    /** 어려움: 상대 골렘이 공중에 떠 있으면(착지 충격파 130px) 그 범위 밖으로, 가까이 붙어 있으면 110px 밖으로 물러남. 보이는 골렘 상태만 봄 */
+    function avoidFoeGolem(d) {
+      if (!cfg.smart || !me.alive) return;
+      const eg = sim.golemOf(foe);
+      if (!eg || !eg.alive) return;
+      const gd = me.x - eg.x,
+        airborne = eg.onGround === false;
+      if (Math.abs(gd) >= (airborne ? 180 : 110)) return;
+      const away = gd >= 0 ? 1 : -1;
+      if (me.x < env.arenaMin + 110 && away < 0) return; // 벽 쪽이면 물러날 곳이 없음
+      if (me.x > env.arenaMax - 110 && away > 0) return;
+      d.moveX = away;
+    }
     function think(now) {
       const L = look(),
         hz = hazards(now);
@@ -8480,12 +8666,16 @@ const RUNEAI = (() => {
         d.jump = true;
         S.noJumpUntil = now + ms(0.95);
       }
+      lateDodge(d, L, hz, now); // 어려움 전용: 화면의 번개 예고가 떨어지는 순간에 맞춘 늦은 회피
+      barrierAim(d, L, hz); // 날아오는 발사체 방향으로 장벽 조준
+      avoidFoeGolem(d); // 상대 골렘이 뛰어올랐거나 바로 옆이면 벗어남
       d.cast = chooseSpell(L, hz, now);
       if (d.cast) S.castQueuedUntil = now + ms(cfg.reactionDelay + cfg.thinkInterval + 0.05);
       return d;
     }
     function apply(d, now) {
       S.moveX = d.moveX;
+      S.aimY = d.aimY ?? 0;
       if (d.crouchFor) S.crouchUntil = now + ms(d.crouchFor);
       if (d.jump || d.dash) S.crouchUntil = 0;
       if (d.jump && canJump()) S.jump = true;
@@ -8503,17 +8693,8 @@ const RUNEAI = (() => {
           startTyping(sp, now);
       }
     }
-    /** 상대가 키를 누르는 속도(ms/키)를 보이는 동안 관찰해 이동평균으로 기억 */
-    function watchFoeTyping(now) {
-      const n = canSee() && foe.input ? foe.input.buffer.length : 0;
-      if (n > S.fkLen && S.fkLen >= 1 && now - S.fkAt < 900)
-        S.foeKeyMs = S.foeKeyMs * 0.6 + (now - S.fkAt) * 0.4;
-      if (n !== S.fkLen) S.fkAt = now;
-      S.fkLen = n;
-    }
     function step(now, dt) {
       stepCam(dt);
-      watchFoeTyping(now);
       if (me.alive && foe.alive) {
         if (now >= S.nextThink) {
           S.nextThink = now + ms(cfg.thinkInterval);
@@ -8534,10 +8715,11 @@ const RUNEAI = (() => {
           incoming = hz.proj.length > 0 || hz.areas.length > 0 || hz.beams.length > 0;
         if (!incoming && Math.abs(dx) > 120) moveX = Math.sign(dx); // 위협이 없으면 상대에게 붙음 (회피 중에는 기존 판단 유지)
         dash = Math.abs(dx) <= 150 && dx * (me.facing ?? 1) >= 0 && canDash(now);
+        if (cfg.smart && foeTypingKey() !== null) dash = false; // 어려움: 상대가 마법을 입력 중이면 찌르러 들어가지 않음
       }
       const ctl = {
         moveX,
-        aimAxis: 0,
+        aimAxis: S.aimY || 0,
         jump: S.jump,
         dash,
         crouch: alive && now < S.crouchUntil && host.grounded(),
@@ -8550,7 +8732,7 @@ const RUNEAI = (() => {
       if (alive && !ctl.key && !sword && !S.typing && !me.input?.active && sim.golemCanJump(me) && now >= (S.golemJumpAt ?? 0)) {
         const g = sim.golemOf(me),
           gd = Math.abs(foe.x - g.x);
-        if (gd >= 40 && gd <= 220) {
+        if (gd >= 40 && gd <= (cfg.smart ? 150 : 220)) {
           ctl.key = rawKey("1");
           S.golemJumpAt = now + ms(0.9);
         }
@@ -8570,8 +8752,6 @@ const RUNEAI = (() => {
       S.cornerAt = null;
       S.insTry = null;
       S.insMiss = 0;
-      S.fkLen = 0;
-      S.foeKeyMs = 250;
       S.plans.clear();
       S.steal.clear();
       S.noJumpUntil = 0;
