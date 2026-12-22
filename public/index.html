@@ -2526,25 +2526,33 @@ class EntityView {
       this.core.setTint(col);
     }
     this.glow.setVisible(false); // 골렘은 기본 발광 대신 가슴 빛만 사용
-    let pulse = 0.85 + 0.15 * Math.sin(now / 260);
+    let pulse = 0.9 + 0.1 * Math.sin(now / 260);
     this.core
       .setPosition(t.x + (t.facing < 0 ? -6.5 : 6.5), t.y - 97)
-      .setAlpha(0.75 * pulse)
-      .setScale(0.9);
+      .setAlpha(Math.min(1, pulse))
+      .setScale(1.5);
   }
   updateGolem(now) {
     let t = this.t,
       s = this.spr;
     this.updateCore(now);
-    if (t.anim !== this._anim) {
-      this._anim = t.anim;
-      if (t.anim !== `jump`) s.play(`gl-${t.anim}`);
+    // 제자리 판정: 이동 시 'walk'가 아니어도(대기 중) 실제로 움직이지 않으면 서 있는 자세(g0)를 유지
+    let dx = this._px === undefined ? 0 : t.x - this._px;
+    this._px = t.x;
+    if (Math.abs(dx) > 0.01) this._movedAt = now;
+    let idle = t.anim === `walk` && now - (this._movedAt ?? -1e9) > 150,
+      key = t.anim === `walk` && idle ? `idle` : t.anim;
+    if (key !== this._anim) {
+      this._anim = key;
+      if (key === `idle` || key === `jump`) s.anims.stop();
+      else s.play(`gl-${key}`);
     }
+    if (key === `idle`) s.setFrame(`g0`); // 서 있는 자세 고정 (숨쉬듯 살짝 위아래로만 움직임)
     if (t.anim === `jump`) {
       s.anims.stop(); // 점프 중에는 재생하지 않고 상승(5) / 하강(6) 자세를 고정 표시
       s.setFrame(t.vy < 0 ? `g5` : `g6`);
     }
-    s.setPosition(t.x, t.y)
+    s.setPosition(t.x, t.y + (idle ? Math.sin(now / 450) * 1.5 : 0))
       .setFlipX(t.facing < 0)
       .setAlpha(t.expiresAt - now < 1500 && Math.sin(now / 60) > 0 ? 0.4 : 1);
     const gnd = t.onGround !== false;
