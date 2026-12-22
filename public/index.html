@@ -2529,8 +2529,8 @@ class EntityView {
     let pulse = 0.85 + 0.15 * Math.sin(now / 260);
     this.core
       .setPosition(t.x + (t.facing < 0 ? -6.5 : 6.5), t.y - 97)
-      .setAlpha(0.34 * pulse)
-      .setScale(0.62);
+      .setAlpha(0.75 * pulse)
+      .setScale(0.9);
   }
   updateGolem(now) {
     let t = this.t,
@@ -5496,9 +5496,10 @@ const SIMCORE = (() => {
         const hitsSolid = (r) => sim.solidRects("move").some((b) => ov(r, b));
         // 발밑 지면: 지형 윗면과 가시벽 윗면 중 가장 가까운 것
         const floorUnder = (x, y) => {
-          let best = sim.floorAt(x, y);
-          for (const b of sim.solidRects("move")) {
-            if (x < b.x || x > b.x + b.w) continue;
+          let best = null;
+          for (const b of [...sim.solidRects("move"), ...(sim.solids ?? [])]) {
+            // 몸통 폭이 발판/벽 윗면에 조금이라도 걸치면 지지됨 (발끝만 걸친 판정 때문에 벽 모서리에서 떨어졌다 다시 붙는 것 방지)
+            if (x + e.w / 2 < b.x || x - e.w / 2 > b.x + b.w) continue;
             if (b.y >= y - 4 && (best === null || b.y < best)) best = b.y;
           }
           return best;
@@ -5525,16 +5526,35 @@ const SIMCORE = (() => {
           if (!dx) return;
           if (!hitsSolid(body(e.x + dx, e.y))) e.x += dx; // 막히면 멈춤 (밀려나지 않음)
         };
+        // 낙하 중 옆면 충돌: 발이 이미 그 윗면보다 위에 있으면 막히지 않음 (가시벽 옆에서 몸이 걸려 공중에 멈추는 것 방지)
+        const dropping = e.dropUntil !== undefined && now < e.dropUntil;
+        const isDropFloor = (b) => dropping && Math.abs(b.y - e.dropFrom) < 1; // 아래키+점프로 내려오는 중인 발판은 통과
+        const fallBlocked = (ny) => {
+          for (const b of sim.solidRects("move")) {
+            if (isDropFloor(b)) continue;
+            if (e.y <= b.y + 0.5) continue;
+            if (ov(body(e.x, ny), b)) return true;
+          }
+          return false;
+        };
         if (!e.onGround) {
           e.vy = Math.min(e.vy + (d.gravity ?? 2800) * dt, d.maxFallSpeed ?? 1150);
           const ny = e.y + e.vy * dt;
           // 떨어지면서 윗면에 닿으면 그 위에 착지 (몸이 벽과 겹치는 높이에서만 닿음)
           let top = null;
           if (e.vy > 0) {
-            const ft = sim.floorAt(e.x, e.y); // 지형(바닥·발판)
+            // 지형(바닥·발판): 드롭 중에는 내려온 발판 아래의 가장 가까운 윗면을 씀
+            // 몸통 폭이 걸치는 가장 가까운 윗면 (발끝 한 점이 아니라 몸 전체로 착지 판정). 드롭 중에는 내려온 발판 아래만
+            let ft = null;
+            for (const b of [...sim.solidRects("move"), ...(sim.solids ?? [])]) {
+              if (isDropFloor(b) || b.y < e.y - 4) continue;
+              if (dropping && b.y <= e.dropFrom + 1) continue;
+              if (e.x + e.w / 2 < b.x || e.x - e.w / 2 > b.x + b.w) continue;
+              if (ft === null || b.y < ft) ft = b.y;
+            }
             if (ft !== null && ny >= ft) top = ft;
             for (const b of sim.solidRects("move")) {
-              if (e.y > b.y + 0.5 || !ov(body(e.x, ny), b)) continue;
+              if (isDropFloor(b) || e.y > b.y + 0.5 || !ov(body(e.x, ny), b)) continue;
               if (top === null || b.y < top) top = b.y;
             }
           }
@@ -5546,6 +5566,7 @@ const SIMCORE = (() => {
             const intro = e.landedAt === undefined && (d.lift ?? 0) > 0;
             e.landedAt = now;
             e.atkJump = null;
+            e.dropUntil = undefined;
             e.animLockUntil = now + (d.slamMs ?? 500); // 착지 후 0.5초 행동 불가 (등장 착지도 동일)
             setAnim("slam");
             const r = d.shockRadius ?? 130;
@@ -5558,7 +5579,7 @@ const SIMCORE = (() => {
                 dirX: t.x >= e.x ? 1 : -1,
               });
             }
-          } else if (!hitsSolid(body(e.x, ny))) e.y = ny;
+          } else if (!fallBlocked(ny)) e.y = ny;
           else e.vy = 0; // 위로 솟는 중 천장/벽 아래면에 막히면 멈춤
         } else {
           const f = floorUnder(e.x, e.y);
@@ -5594,46 +5615,111 @@ const SIMCORE = (() => {
         const tr = tgt.hitRect(),
           tx = tr.x + tr.w / 2,
           dyT = tr.y + tr.h - e.y; // 목표 발끝이 내 발보다 아래(+)인지 위(-)인지
-        // 가는 x: 기본은 목표 x. 목표가 발판 아래에 있으면 지금 서 있는 발판의 가장자리로 가서 떨어짐
+        const jumpVy = d.jumpVelocity ?? 800,
+          grav = d.gravity ?? 2800,
+          jumpH = (jumpVy * jumpVy) / (2 * grav), // 제자리 점프로 올라갈 수 있는 높이
+          airX = ((d.speed ?? 90) * 2 * jumpVy) / grav; // 점프 한 번에 갈 수 있는 가로 거리
+        // 목표가 서 있는 발판 (목표 발끝 높이의 윗면) 가장자리까지 가로 거리 (발판 위면 그 발판 기준, 없으면 목표 몸통 기준)
+        // 발판 판정 목록: 가시벽 등 이동 차단물 + 지형(발판·바닥). 발판은 아래에서 뛰어 오르거나 위에서 통과할 수 있음
+        const allTops = [...sim.solidRects("move"), ...(sim.solids ?? [])];
+        const tFeet = tr.y + tr.h;
+        const surf = allTops.find((s) => Math.abs(s.y - tFeet) <= 2 && tx >= s.x && tx <= s.x + s.w) ?? null;
+        const edgeDx = surf
+          ? e.x < surf.x ? surf.x - e.x : e.x > surf.x + surf.w ? e.x - (surf.x + surf.w) : 0
+          : Math.max(0, tr.x - e.x, e.x - (tr.x + tr.w));
+        // 목표 발끝이 점프 높이 안, 가장자리가 가로 점프 거리 안 → 지금 뛰면 닿는 위치
+        const aboveReach = dyT < -40 && dyT > -(jumpH - 4) && edgeDx <= airX;
         let gx = tx;
-        if (e.onGround && dyT > 60) {
-          const plat = (sim.solids ?? []).find((s) => Math.abs(s.y - e.y) <= 2 && e.x >= s.x && e.x <= s.x + s.w);
-          if (plat) {
-            const Lx = plat.x - 2,
-              Rx = plat.x + plat.w + 2;
-            gx =
-              tx < plat.x ? Lx : tx > plat.x + plat.w ? Rx : e.x - plat.x < plat.x + plat.w - e.x ? Lx : Rx;
+        let viaEdge = false; // 목표 곁에서 멈추는 규칙(standDist)을 쓰지 않는 경로 이동
+        let stone = false; // 중간 발판 모서리로 가는 중
+        // 목표가 한 번에 닿지 않을 만큼 위: 점프로 오를 수 있는 발판(윗면이 내 발 아래 점프 높이 안)의 목표 쪽 모서리로 간다
+        if (e.onGround && dyT < -40 && !aboveReach) {
+          let best = null;
+          for (const s of allTops) {
+            if (s.y > e.y - 40 || s.y < e.y - (jumpH - 4)) continue;
+            for (const ex of [s.x - 2, s.x + s.w + 2]) {
+              const cost = Math.abs(ex - tx);
+              if (!best || cost < best.cost) best = { cost, ex };
+            }
+          }
+          if (best) {
+            gx = best.ex;
+            viaEdge = stone = true;
           }
         }
+        // 목표가 발판 아래에 있으면: 발판(벽 윗면 제외) 위에서 아래키+점프처럼 통과해 내려옴. 몸이 들어갈 틈이 없으면 가장자리로 가서 떨어짐
+        const onPlatform =
+          e.onGround && e.y < sim.groundY - 6 && !!(sim.solids ?? []).find((s) => Math.abs(s.y - e.y) <= 2 && e.x + e.w / 2 > s.x && e.x - e.w / 2 < s.x + s.w);
+        if (!viaEdge && onPlatform && dyT > 60) {
+          let below = null; // 몸 아래 가장 가까운 윗면 (지금 서 있는 발판 제외)
+          for (const b of allTops) {
+            if (Math.abs(b.y - e.y) < 1 || b.y <= e.y + 1) continue;
+            if (e.x + e.w / 2 < b.x || e.x - e.w / 2 > b.x + b.w) continue;
+            if (below === null || b.y < below) below = b.y;
+          }
+          if (below !== null && below - e.y >= e.h + 4) {
+            if (now >= e.jumpReadyAt) {
+              e.dropFrom = e.y; // 통과할 발판의 윗면
+              e.dropUntil = now + 300;
+              e.onGround = false;
+              e.vy = 160;
+              e.jumpReadyAt = now + 300;
+              setAnim("jump");
+              return;
+            }
+            setAnim("walk");
+            return;
+          }
+          const plat = (sim.solids ?? []).find((s) => Math.abs(s.y - e.y) <= 2 && e.x + e.w / 2 > s.x && e.x - e.w / 2 < s.x + s.w);
+          if (plat) {
+            const Lx = plat.x - e.w / 2 - 2, // 몸 전체가 발판 밖으로 나가야 떨어짐
+              Rx = plat.x + plat.w + e.w / 2 + 2;
+            gx = tx < plat.x ? Lx : tx > plat.x + plat.w ? Rx : e.x - plat.x < plat.x + plat.w - e.x ? Lx : Rx;
+            viaEdge = true;
+            e.edgeGx = gx; // 발판에서 떨어지는 동안에도 같은 가장자리 방향을 유지
+            e.edgeUntil = now + 800;
+          }
+        }
+        if (!e.onGround && e.edgeUntil > now && !isHome) gx = e.edgeGx; // 떨어지는 중: 발판 가장자리 방향 유지 (발판 위로 되돌아가는 것 방지)
         // 좌우 방향 전환은 12px 이상 차이날 때만 (떨림 방지)
         const gdx = gx - e.x;
         if (!(e.atkJump && !e.onGround) && (Math.abs(gdx) > 12 || e.facing === undefined)) e.facing = gdx >= 0 ? 1 : -1; // 점프 공격 중에는 스프라이트 방향 고정
         const dir = e.facing;
+        const walkDir = Math.abs(gdx) < 1 ? dir : gdx > 0 ? 1 : -1; // 실제 걷는 방향 (목표 쪽)
         if (isHome && e.onGround && Math.abs(tx - e.x) <= 60) {
           setAnim("walk");
           return;
         }
         if (!e.onGround) {
           // 공중: 목표 쪽으로 공중 이동 (착지 전까지). 점프 공격 중에는 이동만 목표를 따르고 스프라이트 방향은 고정
-          const mdir = e.atkJump ? (Math.abs(gdx) > 12 ? (e.atkJump.mv = gdx >= 0 ? 1 : -1) : e.atkJump.mv) : dir;
+          const mdir = e.atkJump ? (Math.abs(gdx) > 12 ? (e.atkJump.mv = gdx >= 0 ? 1 : -1) : e.atkJump.mv) : walkDir;
           stepX(mdir * (d.speed ?? 90) * dt);
           setAnim("jump");
           return;
         }
-        // 땅: 앞의 발판이 점프 높이(약 220px) 안이거나 목표가 그만큼 위에 있으면 뛰어오름
+        // 땅: 위로 올라서는 점프 (목표가 점프로 닿는 위치이거나, 진행 방향의 발판을 넘을 때). 머리 위가 막혀 있으면 뛰지 않음
+        // clearAbove: 몸이 뛰어오르는 경로에 올라갈 발판(except 제외)이 없는지
+        const clearAbove = (exceptTop) => {
+          const rise = { x: e.x - e.w / 2, y: e.y - jumpH - e.h, w: e.w, h: jumpH + e.h - 2 };
+          return !sim.solidRects("move").some((b) => Math.abs(b.y - exceptTop) > 4 && b.y < e.y - 2 && ov(rise, b));
+        };
         if (now >= e.jumpReadyAt) {
-          const probeX = e.x + dir * (e.w / 2 + 4);
-          let obstacle = false;
-          for (const b of sim.solidRects("move")) {
-            if (probeX < b.x || probeX > b.x + b.w) continue;
-            if (b.y < e.y - 2 && b.y + b.h > e.y - e.h && e.y - b.y <= 220) {
-              obstacle = true;
+          let jump = false;
+          if (aboveReach && clearAbove(tr.y + tr.h)) jump = true;
+          if (!jump && !aboveReach) {
+            const probeX = e.x + walkDir * (e.w / 2 + 4);
+            for (const b of allTops) {
+              if (probeX < b.x || probeX > b.x + b.w) continue;
+              if (b.y >= e.y - 2 || b.y + b.h <= e.y - e.h) continue; // 발판이 몸 높이에 걸쳐 있어야 넘을 대상
+              if (e.y - b.y > jumpH - 4) continue; // 점프로 못 넘는 높이
+              if (tr.x < b.x + b.w && tr.x + tr.w > b.x) continue; // 목표가 이 발판 바로 아래면 뛰지 않음 (닿지 않는 공격 점프 방지)
+              if (!clearAbove(b.y)) continue;
+              jump = true;
               break;
             }
           }
-          const above = dyT < -40 && dyT > -220 && Math.abs(tx - e.x) < 160;
-          if (obstacle || above) {
-            e.vy = -(d.jumpVelocity ?? 800);
+          if (jump) {
+            e.vy = -jumpVy;
             e.onGround = false;
             e.jumpReadyAt = now + 700;
             setAnim("jump");
@@ -5641,18 +5727,33 @@ const SIMCORE = (() => {
           }
         }
         if (now < e.animLockUntil) return; // 착지 충격 동안은 멈춤
-        if (!isHome && now >= e.nextActAt && Math.abs(tx - e.x) <= (d.jumpReach ?? 200) && Math.abs(dyT) <= 80) {
+        // 착지 범위(몸 주변 가로 점프 거리) 안에 몸보다 높은 발판이 없어야 같은 높이에 떨어져 충격파가 닿음
+        const landClear = () => {
+          // 뛰는 방향 앞쪽으로 떨어지므로 그 방향의 가로 거리만 본다 (뒤쪽 발판은 떨어질 자리가 아님)
+          const x0 = dir > 0 ? e.x - e.w / 2 : e.x - e.w / 2 - airX,
+            x1 = dir > 0 ? e.x + e.w / 2 + airX : e.x + e.w / 2;
+          return !allTops.some((b) => b.y < e.y - 2 && b.y >= e.y - jumpH && !(x1 <= b.x || x0 >= b.x + b.w));
+        };
+        if (!isHome && now >= e.nextActAt && Math.abs(tx - e.x) <= (d.jumpReach ?? 200) && Math.abs(dyT) <= 80 && clearAbove(null) && landClear()) {
           // 점프 공격: 목표 쪽으로 기존 점프를 뛰어올라, 착지 충격파로 주변 상대에게 피해
           e.nextActAt = now + (d.interval ?? 1.2) * 1000;
           e.atkJump = { dir, mv: dir };
-          e.vy = -(d.jumpVelocity ?? 800);
+          e.vy = -jumpVy;
           e.onGround = false;
           e.jumpReadyAt = now + 700;
           setAnim("jump");
           return;
         }
+        if (!isHome && !viaEdge && Math.abs(tx - e.x) <= (d.standDist ?? 90)) {
+          setAnim("walk"); // 목표 곁에서 멈춰 다음 점프 공격을 기다림 (지나쳐 걸어가지 않게)
+          return;
+        }
+        if (stone && Math.abs(gdx) <= 6) {
+          setAnim("walk"); // 발판 모서리에 도착: 점프 조건이 맞을 때까지 대기
+          return;
+        }
         setAnim("walk");
-        stepX(dir * (d.speed ?? 90) * dt);
+        stepX(walkDir * (d.speed ?? 90) * dt);
       },
     },
   };
