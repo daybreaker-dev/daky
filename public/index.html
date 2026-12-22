@@ -5542,6 +5542,7 @@ const SIMCORE = (() => {
             // 소환 직후 등장 낙하의 첫 착지는 충격파 없이 쿵 내려앉기만 함 (공격이 아님)
             const intro = e.landedAt === undefined && (d.lift ?? 0) > 0;
             e.landedAt = now;
+            e.atkJump = null;
             e.animLockUntil = now + (d.slamMs ?? 500); // 착지 후 0.5초 행동 불가 (등장 착지도 동일)
             setAnim("slam");
             const r = d.shockRadius ?? 130;
@@ -5603,7 +5604,8 @@ const SIMCORE = (() => {
         }
         // 좌우 방향 전환은 12px 이상 차이날 때만 (떨림 방지)
         const gdx = gx - e.x;
-        if (Math.abs(gdx) > 12 || e.facing === undefined) e.facing = gdx >= 0 ? 1 : -1;
+        if (e.atkJump && !e.onGround) e.facing = e.atkJump.dir; // 점프 공격 중에는 뛰어오른 방향 고정
+        else if (Math.abs(gdx) > 12 || e.facing === undefined) e.facing = gdx >= 0 ? 1 : -1;
         const dir = e.facing;
         if (isHome && e.onGround && Math.abs(tx - e.x) <= 60) {
           setAnim("walk");
@@ -5639,6 +5641,7 @@ const SIMCORE = (() => {
         if (!isHome && now >= e.nextActAt && Math.abs(tx - e.x) <= (d.jumpReach ?? 200) && Math.abs(dyT) <= 80) {
           // 점프 공격: 목표 쪽으로 기존 점프를 뛰어올라, 착지 충격파로 주변 상대에게 피해
           e.nextActAt = now + (d.interval ?? 1.2) * 1000;
+          e.atkJump = { dir };
           e.vy = -(d.jumpVelocity ?? 800);
           e.onGround = false;
           e.jumpReadyAt = now + 700;
