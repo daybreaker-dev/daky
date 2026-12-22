@@ -280,7 +280,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
   },
   {
     id: `judgment`,
-    name: `심판자`,
+    name: `수호자`,
     category: `attack`,
     kind: `summon`,
     attr: `1`,
@@ -2485,7 +2485,9 @@ class EntityView {
     if (t.type === `golem`) {
       (EntityView.ensureGolemAnims(e),
         (this.spr = e.add.sprite(t.x, t.y, `golem`, `g0`).setOrigin(0.5, 162 / 176).setScale(1).setDepth(_.target)),
-        (this._anim = ``));
+        (this._anim = ``),
+        (this.core = e.add.image(t.x, t.y - t.h / 2, `glow`).setBlendMode(1).setDepth(_.target + 1)),
+        (this.coreG = e.add.graphics().setDepth(_.target + 1)));
     }
     ((this.g = e.add.graphics().setDepth(_.target)),
       (this.glow = e.add
@@ -2518,9 +2520,25 @@ class EntityView {
     scene.anims.create({ key: `gl-slam`, frames: fr([12, 13, 14, 15]), frameRate: 12, repeat: 0 });
     scene.anims.create({ key: `gl-punch`, frames: fr([18, 19, 20, 21]), frameRate: 14, repeat: 0 });
   }
+  /* 골렘 코어(몸 가운데 원): 복귀(home)는 파랑, 추적(chase)은 빨강. 맥동하며 빛남 */
+  updateCore(now) {
+    let t = this.t,
+      col = t.mode === `home` ? 0x4da3ff : 0xff4a42;
+    if (col !== this._coreCol) {
+      this._coreCol = col;
+      this.core.setTint(col);
+      this.glow.setTint(col);
+      this.coreG.clear().fillStyle(col, 1).fillCircle(0, 0, 11).fillStyle(16777215, 0.85).fillCircle(0, 0, 4);
+    }
+    let pulse = 0.75 + 0.25 * Math.sin(now / 180),
+      cy = t.y - t.h / 2;
+    this.core.setPosition(t.x, cy).setAlpha(pulse).setScale(Math.max(0.6, t.w / 80));
+    this.coreG.setPosition(t.x, cy).setAlpha(pulse);
+  }
   updateGolem(now) {
     let t = this.t,
       s = this.spr;
+    this.updateCore(now);
     if (t.anim !== this._anim) {
       this._anim = t.anim;
       s.play(`gl-${t.anim}`);
@@ -2599,7 +2617,7 @@ class EntityView {
       this.destroy());
   }
   destroy() {
-    ((this.alive = !1), this.g.destroy(), this.glow.destroy(), this.label.destroy());
+    ((this.alive = !1), this.g.destroy(), this.glow.destroy(), this.label.destroy(), this.core?.destroy(), this.coreG?.destroy());
   }
 }
 class FogView {
@@ -3120,7 +3138,7 @@ class PvpMatch extends DuelMatch {
         ((p.resolved = !0), this.send({ t: `fx`, k: `hit`, pid: p.remoteId, x: r(x), y: r(y) }));
     });
     sim.on(`projectile:end`, ({ proj: p }) => {
-      if (p.pid != null) this.localProjs.delete(p.pid);
+      if (p.pid != null) (p.ended = !0, setTimeout(() => this.localProjs.delete(p.pid), 3e3));
       if (p.remoteId != null && !p.resolved)
         ((p.resolved = !0), this.send({ t: `fx`, k: `miss`, pid: p.remoteId }));
     });
@@ -3254,6 +3272,7 @@ class PvpMatch extends DuelMatch {
   resolveLocalProj(m) {
     let p = this.localProjs.get(m.pid);
     this.localProjs.delete(m.pid);
+    if (window.__pvpDebug) console.log(`[pvp] ${m.k} pid=${m.pid} ${!p ? 'orphan' : p.alive ? 'alive' : p.ended ? 'late' : 'dead'}`);
     if (!p || !p.alive || m.k !== `hit`) return;
     let sim = this.scene.sim;
     sim.emit(`projectile:impact`, { proj: p, x: m.x, y: m.y });
@@ -4385,9 +4404,9 @@ const SIMCORE = (() => {
     const v = aim.view;
     let best = null,
       bd = Infinity;
-    for (const t of sim.visibleEnemiesOf(caster.team)) {
+    for (const t of sim.autoAimCandidates(caster.team)) {
       const c = t.center();
-      if (c.x < v.left || c.x > v.right || c.y < v.top || c.y > v.bottom) continue;
+      if (!t.isEntity && (c.x < v.left || c.x > v.right || c.y < v.top || c.y > v.bottom)) continue;
       const d = Math.hypot(c.x - aim.origin.x, c.y - aim.origin.y);
       if (d < bd) {
         bd = d;
@@ -5469,7 +5488,7 @@ const SIMCORE = (() => {
         }
       },
     },
-    /** 심판자 골렘: 기본은 가장 가까운 상대를 쫓고(발판 위·아래도 지형을 보고 점프·낙하), 1 입력(golemToggle)으로 시전자 곁 복귀와 추적을 전환. 손이 닿으면 펀치, 착지하면 주변에 충격파.
+    /** 수호자 골렘: 기본은 가장 가까운 상대를 쫓고(발판 위·아래도 지형을 보고 점프·낙하), 1 입력(golemToggle)으로 시전자 곁 복귀와 추적을 전환. 손이 닿으면 펀치, 착지하면 주변에 충격파.
      *  params: speed, sight, reach, interval, damage, punchMs, jumpVelocity, gravity, slamMs, shockRadius, shockDamage */
     golem: {
       /* 지형·가시벽은 "밀어내기" 대신 "막기": 겹치는 방향의 이동만 멈춘다. 벽 윗면은 발판(착지면). 플레이어 판정은 그대로 */
@@ -5838,7 +5857,10 @@ const SIMCORE = (() => {
         if (now >= e.expiresAt) this.killEntity(e, "expire");
         else if (e.despawnOnOwnerDeath && e.ownerRef && !e.ownerRef.alive)
           this.killEntity(e, "owner");
-        else ENTITY_TYPES[e.type]?.step?.(this, e, dt, now);
+        else {
+          ENTITY_TYPES[e.type]?.step?.(this, e, dt, now);
+          this.keepOutOfGrowingSolids(e);
+        }
       }
       this.entities = this.entities.filter((e) => e.alive);
       for (const p of this.projectiles) this.stepProjectile(p, dt);
@@ -5897,6 +5919,12 @@ const SIMCORE = (() => {
     },
     /** viewerTeam 의 시점에서 c 가 가려져 있는가 (화면 표시·자동 조준에서 제외할 때 사용) */
     /** 자동 조준 대상: 안개 속에 숨은 상대는 제외 */
+    /** 가장 가까운 적을 고르는 마법(범위·암석 투척)의 자동 조준 후보.
+     *  상대 골렘이 복귀(home) 상태면 골렘만 후보(무조건 골렘 조준). 추적 상태면 골렘은 빼고 보이는 상대 전투원만 */
+    autoAimCandidates(team) {
+      const hg = this.entities.find((e) => e.alive && e.type === "golem" && e.team !== team && e.mode === "home");
+      return hg ? [hg] : this.visibleEnemiesOf(team);
+    },
     visibleEnemiesOf(team) {
       return this.enemiesOf(team).filter((c) => !this.isCloaked(c));
     },
@@ -6239,7 +6267,7 @@ const SIMCORE = (() => {
       return this.flags(c).keyMap[key] ?? key;
     },
     /* ───── 소환물 ───── */
-    /** 이 캐스터의 살아 있는 골렘 (심판자) */
+    /** 이 캐스터의 살아 있는 골렘 (수호자) */
     golemOf(c) {
       return this.entities.find((e) => e.alive && e.type === "golem" && e.owner === c.id) ?? null;
     },
@@ -6659,7 +6687,7 @@ const SIMCORE = (() => {
       const from = c.center();
       let tgt = null,
         bd = Infinity; // 발사 순간 보이는 가장 가까운 상대 위치로 고정 조준 (안개 속 상대는 안 보임)
-      for (const t of this.visibleEnemiesOf(v.team)) {
+      for (const t of this.autoAimCandidates(v.team)) {
         const q = t.center(),
           d = Math.hypot(q.x - from.x, q.y - from.y);
         if (d < bd) {
@@ -6780,6 +6808,26 @@ const SIMCORE = (() => {
         dy += m[1];
       }
       return { dx, dy };
+    },
+    /** 소환물·이동체 공통 벽 끼임 보정: 자라는 가시벽은 매 틱 밀어내고, 다 자란 벽은 몸과 처음 겹친 순간 한 번만 밀어냄 (계속 밀면 벽이 몸을 밀며 올라오는 느낌이 사라짐) */
+    keepOutOfGrowingSolids(e) {
+      const r = { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h };
+      e._solidSeen = e._solidSeen || new WeakSet();
+      let need = false;
+      for (const w of this.solidObjects("move")) {
+        if (w.cur !== undefined && w.len !== undefined && w.cur < w.len) need = true;
+        else if (!e._solidSeen.has(w)) {
+          e._solidSeen.add(w);
+          need = true;
+        }
+      }
+      if (!need) return;
+      const pv = this.pushOutOfSolids(r);
+      if (pv.dx || pv.dy) {
+        e.x += pv.dx;
+        e.y += pv.dy;
+        if (pv.dy < 0 && (e.vy ?? 0) > 0) e.vy = 0; // 벽 윗면으로 밀려 올라가면 낙하 속도를 끊음
+      }
     },
     /** 플레이어용 "막기" 이동 판정 (밀어내지 않음). 몸이 prev 위치에서 cur 위치로 움직였을 때 이동 차단 오브젝트(가시벽)와 겹치면:
      *  · 옆면에 막힘 → x 를 prev 로 되돌림 (blockedX)
@@ -7675,17 +7723,14 @@ const RUNEAI = (() => {
      * 성향이 바뀌는 것은 상황이 0.8초 이상 이어질 때만 (위험은 즉시). 값이 떨면서 오락가락하는 것을 막기 위함 */
     const TEMPER = {
       aggressive: { near: -70, far: -70, attack: 6, defense: -4, ranged: 0 }, // 가까이 붙어 몰아침
-      defensive: { near: 70, far: 70, attack: -4, defense: 8, ranged: 0 }, // 거리 벌리고 방어 마법 우선
+      defensive: { near: 30, far: 30, attack: 0, defense: 8, ranged: 0 }, // 거리 조금 벌리고 방어 마법 우선 (기본 마법은 계속 씀)
       kite: { near: 60, far: 20, attack: 0, defense: 0, ranged: 6 }, // 적당히 떨어져 원거리 마법으로 견제
     };
     function situation(L, now) {
       const myH = hpF(me),
         foeH = hpF(foe);
-      const danger =
-        myH < 0.4 ||
-        foeTypingKey() === "4" ||
-        (me.mana < 40 && foe.mana >= 60) ||
-        (myH + 0.25 < foeH && myH < 0.6);
+      // 위험: 체력이 낮거나, 상대가 고위 마법을 입력 중이거나, 마나가 바닥인데 상대는 충분 (체력 차이만으로는 위험이 아님)
+      const danger = myH < 0.3 || foeTypingKey() === "4" || (me.mana < 30 && foe.mana >= 60);
       if (danger) return "danger";
       const locked = foe.spellLockUntil > now || !sim.flags(foe).canCast;
       const advantage =
@@ -7716,12 +7761,17 @@ const RUNEAI = (() => {
       let near = cfg.nearRange,
         far = cfg.farRange;
       if (S.recovering || hpF(me) < 0.3) {
-        near += 130;
-        far += 170;
+        near += 60; // 회복 대기 중에도 멀리 도망만 가지 않도록 가산을 줄임
+        far += 80;
       }
       const T = temper(L, now); // 성향에 따라 거리 구간을 밀어냄 (-: 가까이, +: 멀리)
       near += T.near;
       far += T.far;
+      if (foe.buffs.hasTag(`root`)) {
+        // 상대가 속박으로 묶였으면 거리를 좁혀 붙음 (직선·범위 마법이 확실히 맞고, 속박이 끝나기 전에 이어서 공격)
+        near -= 120;
+        far -= 260;
+      }
       const fog = myFog();
       let mv;
       if (fog && sim.isCloaked(me) && L.d > 160) {
@@ -8299,7 +8349,7 @@ const RUNEAI = (() => {
         guard || !L.vis || sim.isSwordForm(me) || d > 400 || me.mana < cost(byId.cheonyeojubak) + cfg.manaFloor
           ? 0
           : 58 + (d < 240 ? 8 : 0) + (foe.mana < 50 ? 8 : 0) + (cfg.smart && S.temper === `aggressive` ? 8 : 0) + (cfg.smart && foe.mana < 30 ? 6 : 0); // 상대 마나가 적으면 마법 방어를 못 하므로 변신 이득이 큼
-      /* 심판자: 골렘이 없고 상대가 중거리(200~650px)에 있을 때 소환 (골렘이 상대를 쫓아 싸움) */
+      /* 수호자: 골렘이 없고 상대가 중거리(200~650px)에 있을 때 소환 (골렘이 상대를 쫓아 싸움) */
       SC.judgment = () =>
         guard || !L.vis || d < 200 || d > 650 || me.mana < cost(byId.judgment) + cfg.manaFloor || sim.golemOf(me)
           ? 0
@@ -8498,6 +8548,7 @@ const RUNEAI = (() => {
         else if (sp.category === `defense`) s += T.defense;
         if (T.ranged && sp.category === `attack` && (sp.kind === `projectile` || sp.kind === `hitscan`) && d >= 350)
           s += T.ranged; // 견제형: 멀리서 던지는 직선 마법 선호
+        if (sp.category === `attack` && (sp.kind === `projectile` || sp.kind === `hitscan`) && d < 350) s += 8; // 붙어 있을 때 직선 기본 마법을 쏘도록 근거리 가산
         if (punish && sp.category === `attack`) s += punish;
         if (foeWeak && sp.category === `attack`) s += 6;
         if (cfg.smart && sp.category === `attack` && !sim.flags(foe).canCast) s += 6; // 어려움: 상대가 침묵(검 변신 포함)이면 반격 마법이 없음
@@ -8509,8 +8560,8 @@ const RUNEAI = (() => {
           if (sp.category === `attack` && d < 300) s -= 6; // 상대 강화 중에는 가까이 붙지 않음
           if (sp.id === `reflectBarrier`) s += 8; // 상대 발사체가 커지므로 반사 장벽을 미리 준비
         }
-        if (cfg.smart && sp.category === `attack` && foe.buffs.hasTag(`root`) && (sp.kind === `projectile` || sp.kind === `hitscan`))
-          s += 8; // 속박된 상대는 움직이지 못해 직선 공격이 확실히 맞음
+        if (sp.category === `attack` && foe.buffs.hasTag(`root`) && (sp.kind === `projectile` || sp.kind === `hitscan` || sp.kind === `area`))
+          s += sp.kind === `area` ? 14 : 16; // 속박 연계: 묶인 상대는 움직이지 못해 직선·범위 공격이 확실히 맞음
         if (cfg.smart && sp.category === `attack` && castMs(sp) <= myGuardMs()) s += 8; // 무적 중에 끝나는 공격 (무적이 끝나기 전에 반격)
         if (L.vis && d < 650) {
           const commit =
@@ -8530,7 +8581,7 @@ const RUNEAI = (() => {
             s += Math.min(14, press * 0.3); // 압박받으면 방패·보호막·반사 장벽 가산
         }
         const last = S.lastCastAt.get(sp.id);
-        if (last != null && sim.now - last < 3000) s -= cfg.repeatPenalty;
+        if (last != null && sim.now - last < 3000 && (sp.cooldown ?? 0) >= 2) s -= cfg.repeatPenalty; // 쿨타임이 짧은 기본 마법은 쿨타임이 이미 연속 사용을 막으므로 감점하지 않음
         if (last == null || sim.now - last > 14000) s += 4; // 오래 안 쓴 마법에 약간의 가산점
         s += (rng() - 0.5) * 2 * cfg.noise;
         if (s > bs) {
@@ -8822,7 +8873,7 @@ const RUNEAI = (() => {
       S.jump = false;
       S.dash = false;
       if (alive) ctl.key = advanceTyping(now, ctl);
-      /* 심판자 골렘: 빈 입력의 1 은 추적 ↔ 복귀 모드 전환. 위험하면 복귀(시전자 곁), 아니면 추적. 입력 중의 1 은 마법이므로 보내지 않음 */
+      /* 수호자 골렘: 빈 입력의 1 은 추적 ↔ 복귀 모드 전환. 위험하면 복귀(시전자 곁), 아니면 추적. 입력 중의 1 은 마법이므로 보내지 않음 */
       if (alive && !ctl.key && !sword && !S.typing && !me.input?.active && sim.golemOf(me) && now >= (S.golemToggleAt ?? 0)) {
         const g = sim.golemOf(me);
         if ((g.mode ?? "chase") !== (S.golemWant ?? "chase")) {
