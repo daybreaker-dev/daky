@@ -7725,6 +7725,8 @@ const RUNEAI = (() => {
       aggressive: { near: -70, far: -70, attack: 6, defense: -4, ranged: 0 }, // 가까이 붙어 몰아침
       defensive: { near: 30, far: 30, attack: 0, defense: 8, ranged: 0 }, // 거리 조금 벌리고 방어 마법 우선 (기본 마법은 계속 씀)
       kite: { near: 60, far: 20, attack: 0, defense: 0, ranged: 6 }, // 적당히 떨어져 원거리 마법으로 견제
+      brawl: { near: -110, far: -60, attack: 10, defense: -4, ranged: 0 }, // 근접(230px 안): 거리를 벌리지 않고 붙어서 맞대응 (회피는 플래너가 담당)
+      frenzy: { near: -260, far: -200, attack: 14, defense: -10, ranged: 0 }, // 천여주박(검 변신) 중: 극단적으로 붙어 맞딜 (죽을 피해만 피함)
     };
     function situation(L, now) {
       const myH = hpF(me),
@@ -7741,7 +7743,16 @@ const RUNEAI = (() => {
     }
     function temper(L, now) {
       const sit = situation(L, now);
-      const want = sit === "danger" ? "defensive" : sit === "advantage" ? "aggressive" : "kite";
+      const want =
+        sit === "danger"
+          ? "defensive"
+          : sim.isSwordForm(me)
+            ? "frenzy"
+            : sit === "advantage"
+              ? "aggressive"
+              : L.vis && L.d < 230
+                ? "brawl"
+                : "kite";
       if (S.temper == null) S.temper = want;
       else if (want !== S.temper) {
         if (S.temperCand !== want) {
@@ -8041,6 +8052,11 @@ const RUNEAI = (() => {
       T = Math.min(T, 1.3);
       const allowJ = canJump() && !pending("jump") && now - S.pjAt > 0.3,
         allowD = canDash(now) && !pending("dash");
+      /* 광포(frenzy) 중에는 체력을 크게 깎지 않는 피해는 감수: 예상 피해 후에도 체력 30% 이상이 남으면 회피 비용을 20%로 줄임 */
+      const frenzy = S.temper === "frenzy",
+        hpNow = hpF(me),
+        maxHp = me.maxHp ?? 100;
+      const felt = (raw) => (frenzy && hpNow - raw / maxHp > 0.3 ? raw * 0.2 : raw);
       const cand = [{ mx: base, cost: 0 }];
       if (canMoveNow())
         for (const m of [-1, 0, 1]) if (m !== base) cand.push({ mx: m, cost: 0.35 });
@@ -8067,7 +8083,7 @@ const RUNEAI = (() => {
       let best = null;
       for (const a of cand) {
         const st = simMe(a, T, dt, delay, now, wm);
-        const sc = evalPlan(st, now, wr) + a.cost - (mine ? beamGain(mine, st, now, L) : 0);
+        const sc = felt(evalPlan(st, now, wr)) + a.cost - (mine ? beamGain(mine, st, now, L) : 0);
         if (!best || sc < best.sc - 1e-6) best = { a, sc };
       }
       const a = best.a;
