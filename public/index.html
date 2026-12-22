@@ -5604,16 +5604,16 @@ const SIMCORE = (() => {
         }
         // 좌우 방향 전환은 12px 이상 차이날 때만 (떨림 방지)
         const gdx = gx - e.x;
-        if (e.atkJump && !e.onGround) e.facing = e.atkJump.dir; // 점프 공격 중에는 뛰어오른 방향 고정
-        else if (Math.abs(gdx) > 12 || e.facing === undefined) e.facing = gdx >= 0 ? 1 : -1;
+        if (!(e.atkJump && !e.onGround) && (Math.abs(gdx) > 12 || e.facing === undefined)) e.facing = gdx >= 0 ? 1 : -1; // 점프 공격 중에는 스프라이트 방향 고정
         const dir = e.facing;
         if (isHome && e.onGround && Math.abs(tx - e.x) <= 60) {
           setAnim("walk");
           return;
         }
         if (!e.onGround) {
-          // 공중: 목표 쪽으로 공중 이동 (착지 전까지)
-          stepX(dir * (d.speed ?? 90) * dt);
+          // 공중: 목표 쪽으로 공중 이동 (착지 전까지). 점프 공격 중에는 이동만 목표를 따르고 스프라이트 방향은 고정
+          const mdir = e.atkJump ? (gdx >= 0 ? 1 : -1) : dir;
+          stepX(mdir * (d.speed ?? 90) * dt);
           setAnim("jump");
           return;
         }
