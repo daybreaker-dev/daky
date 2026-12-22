@@ -8355,7 +8355,7 @@ const RUNEAI = (() => {
         natureBind: () => {
           const sp = byId.natureBind,
             R = me.hitH * sp.radiusMul;
-          return guard || !L.vis || me.mana < cost(sp) + 20 || d > R + 170 || (cfg.smart && foe.buffs.hasTag(`root`))
+          return guard || !L.vis || me.mana < cost(sp) + 35 || d > R + 170 || (cfg.smart && foe.buffs.hasTag(`root`))
             ? 0
             : (d < R ? 78 : 70) + (Math.abs(S.foeV.x) < 120 ? 6 : 0) + fin(20);
         },
@@ -8562,6 +8562,8 @@ const RUNEAI = (() => {
         if (s <= 0) continue;
         if (sp.category === `attack`) s += T.attack;
         else if (sp.category === `defense`) s += T.defense;
+        const rootedFoe = foe.buffs.hasTag(`root`);
+        if (rootedFoe && sp.category === `defense` && myHp >= 0.25) s -= 22; // 속박 연계 구간: 위협이 치명적이지 않으면 방어보다 공격 연계
         if (T.ranged && sp.category === `attack` && (sp.kind === `projectile` || sp.kind === `hitscan`) && d >= 350)
           s += T.ranged; // 견제형: 멀리서 던지는 직선 마법 선호
         if (sp.category === `attack` && (sp.kind === `projectile` || sp.kind === `hitscan`) && d < 350) s += 8; // 붙어 있을 때 직선 기본 마법을 쏘도록 근거리 가산
@@ -8576,8 +8578,11 @@ const RUNEAI = (() => {
           if (sp.category === `attack` && d < 300) s -= 6; // 상대 강화 중에는 가까이 붙지 않음
           if (sp.id === `reflectBarrier`) s += 8; // 상대 발사체가 커지므로 반사 장벽을 미리 준비
         }
-        if (sp.category === `attack` && foe.buffs.hasTag(`root`) && (sp.kind === `projectile` || sp.kind === `hitscan` || sp.kind === `area`))
-          s += sp.kind === `area` ? 14 : 16; // 속박 연계: 묶인 상대는 움직이지 못해 직선·범위 공격이 확실히 맞음
+        if (sp.category === `attack` && foe.buffs.hasTag(`root`) && (sp.kind === `projectile` || sp.kind === `hitscan` || sp.kind === `area`)) {
+          // 속박 연계: 묶인 상대는 움직이지 못해 직선·범위 공격이 확실히 맞음. 이 공격으로 상대를 쓰러뜨릴 수 있으면 위험해도 최우선
+          const killable = fHp * foe.maxHp <= (sp.damage || 0) * (sp.count || 1) * 1.1;
+          s += killable ? 44 : sp.kind === `area` ? 24 : 28;
+        }
         if (cfg.smart && sp.category === `attack` && castMs(sp) <= myGuardMs()) s += 8; // 무적 중에 끝나는 공격 (무적이 끝나기 전에 반격)
         if (L.vis && d < 650) {
           const commit =
