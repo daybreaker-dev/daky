@@ -2485,8 +2485,7 @@ class EntityView {
       (EntityView.ensureGolemAnims(e),
         (this.spr = e.add.sprite(t.x, t.y, `golem`, `g0`).setOrigin(0.5, 186 / 200).setScale(1).setDepth(_.target)),
         (this._anim = ``),
-        (this.core = e.add.image(t.x, t.y - t.h / 2, `glow`).setBlendMode(1).setDepth(_.target + 1)),
-        (this.coreG = e.add.graphics().setDepth(_.target + 1)));
+        (this.core = e.add.image(t.x, t.y - 97, `glow`).setBlendMode(1).setDepth(_.target + 1)));
     }
     ((this.g = e.add.graphics().setDepth(_.target)),
       (this.glow = e.add
@@ -2518,20 +2517,20 @@ class EntityView {
     scene.anims.create({ key: `gl-jump`, frames: fr([5, 6]), frameRate: 5, repeat: 0 }); // 한 번만 재생 후 마지막 자세 유지
     scene.anims.create({ key: `gl-slam`, frames: fr([7, 8]), frameRate: 10, repeat: 0 });
   }
-  /* 골렘 코어(몸 가운데 원): 복귀(home)는 파랑, 추적(chase)은 빨강. 맥동하며 빛남 */
+  /* 골렘 가슴의 별 위치(시트 기준 가로 +6.5, 발끝 위 97px)에 은은한 빛을 뿜음. 복귀(home)는 파랑, 추적(chase)은 빨강 */
   updateCore(now) {
     let t = this.t,
       col = t.mode === `home` ? 0x4da3ff : 0xff4a42;
     if (col !== this._coreCol) {
       this._coreCol = col;
       this.core.setTint(col);
-      this.glow.setTint(col);
-      this.coreG.clear().fillStyle(col, 1).fillCircle(0, 0, 11).fillStyle(16777215, 0.85).fillCircle(0, 0, 4);
     }
-    let pulse = 0.75 + 0.25 * Math.sin(now / 180),
-      cy = t.y - t.h / 2;
-    this.core.setPosition(t.x, cy).setAlpha(pulse).setScale(Math.max(0.6, t.w / 80));
-    this.coreG.setPosition(t.x, cy).setAlpha(pulse);
+    this.glow.setVisible(false); // 골렘은 기본 발광 대신 가슴 빛만 사용
+    let pulse = 0.85 + 0.15 * Math.sin(now / 260);
+    this.core
+      .setPosition(t.x + (t.facing < 0 ? -6.5 : 6.5), t.y - 97)
+      .setAlpha(0.34 * pulse)
+      .setScale(0.62);
   }
   updateGolem(now) {
     let t = this.t,
@@ -2539,7 +2538,11 @@ class EntityView {
     this.updateCore(now);
     if (t.anim !== this._anim) {
       this._anim = t.anim;
-      s.play(`gl-${t.anim}`);
+      if (t.anim !== `jump`) s.play(`gl-${t.anim}`);
+    }
+    if (t.anim === `jump`) {
+      s.anims.stop(); // 점프 중에는 재생하지 않고 상승(5) / 하강(6) 자세를 고정 표시
+      s.setFrame(t.vy < 0 ? `g5` : `g6`);
     }
     s.setPosition(t.x, t.y)
       .setFlipX(t.facing < 0)
@@ -2611,7 +2614,7 @@ class EntityView {
       this.destroy());
   }
   destroy() {
-    ((this.alive = !1), this.g.destroy(), this.glow.destroy(), this.label.destroy(), this.core?.destroy(), this.coreG?.destroy());
+    ((this.alive = !1), this.g.destroy(), this.glow.destroy(), this.label.destroy(), this.core?.destroy());
   }
 }
 class FogView {
@@ -5612,7 +5615,7 @@ const SIMCORE = (() => {
         }
         if (!e.onGround) {
           // 공중: 목표 쪽으로 공중 이동 (착지 전까지). 점프 공격 중에는 이동만 목표를 따르고 스프라이트 방향은 고정
-          const mdir = e.atkJump ? (gdx >= 0 ? 1 : -1) : dir;
+          const mdir = e.atkJump ? (Math.abs(gdx) > 12 ? (e.atkJump.mv = gdx >= 0 ? 1 : -1) : e.atkJump.mv) : dir;
           stepX(mdir * (d.speed ?? 90) * dt);
           setAnim("jump");
           return;
@@ -5641,7 +5644,7 @@ const SIMCORE = (() => {
         if (!isHome && now >= e.nextActAt && Math.abs(tx - e.x) <= (d.jumpReach ?? 200) && Math.abs(dyT) <= 80) {
           // 점프 공격: 목표 쪽으로 기존 점프를 뛰어올라, 착지 충격파로 주변 상대에게 피해
           e.nextActAt = now + (d.interval ?? 1.2) * 1000;
-          e.atkJump = { dir };
+          e.atkJump = { dir, mv: dir };
           e.vy = -(d.jumpVelocity ?? 800);
           e.onGround = false;
           e.jumpReadyAt = now + 700;
