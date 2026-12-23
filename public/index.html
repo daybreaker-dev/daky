@@ -2199,9 +2199,9 @@ const STAT_KEY = `runeduel.stats`;
 function statLoad() {
   try {
     let d = JSON.parse(localStorage.getItem(STAT_KEY) || `null`);
-    if (d && d.v === 1) return d;
+    if (d && d.v === 1) return ((d.plCasts = d.plCasts || {}), d);
   } catch {}
-  return { v: 1, rounds: 0, pl: {}, ai: {}, aiCasts: {}, names: {}, gap: { s: 0, n: 0 }, combo: { "123": { s: 0, n: 0 }, "4": { s: 0, n: 0 } } };
+  return { v: 1, rounds: 0, pl: {}, ai: {}, aiCasts: {}, plCasts: {}, names: {}, gap: { s: 0, n: 0 }, combo: { "123": { s: 0, n: 0 }, "4": { s: 0, n: 0 } } };
 }
 function statSave(d) {
   try {
@@ -2238,6 +2238,7 @@ class StatRec {
   cast(v) {
     this.d.names[v.spell.id] = v.spell.name;
     if (v.caster === this.foe) this.d.aiCasts[v.spell.id] = (this.d.aiCasts[v.spell.id] || 0) + 1;
+    if (v.caster === this.me) this.d.plCasts[v.spell.id] = (this.d.plCasts[v.spell.id] || 0) + 1;
     if (v.caster === this.me && this.comboStart !== null) {
       const g = this.d.combo[this.comboGroup];
       g.s += this.lastKey - this.comboStart;
@@ -2266,6 +2267,14 @@ function statViewHtml() {
       .slice(0, 5);
   const rows = (arr) =>
     arr.length ? arr.map(([id, v], i) => `<li>${i + 1}. ${nm(id)} — ${v.toFixed(1)}</li>`).join(``) : `<li>없음</li>`;
+  // 데미지 기댓값 = 입힌 피해 / 사용 횟수 (사용한 적 있는 마법만)
+  const expect = (dmg, casts) =>
+    Object.keys(casts)
+      .filter((id) => casts[id] > 0)
+      .map((id) => [id, (dmg[id] || 0) / casts[id], dmg[id] || 0, casts[id]])
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, e, sum, n]) => `<li>${nm(id)} — ${e.toFixed(1)} (피해 ${sum} / ${n}회)</li>`)
+      .join(``) || `<li>없음</li>`;
   const avg = (g) => (g.n ? `${(g.s / g.n).toFixed(0)}ms (${g.n}회)` : `없음`);
   const casts = Object.entries(d.aiCasts)
     .sort((a, b) => b[1] - a[1])
@@ -2279,6 +2288,8 @@ function statViewHtml() {
     <p>평균 콤보 소모 시간 (1·2·3 시작): ${avg(d.combo["123"])}</p>
     <p>평균 콤보 소모 시간 (4 시작): ${avg(d.combo["4"])}</p>
     <p>마법별 AI 사용 횟수</p><ul>${casts}</ul>
+    <p>마법별 데미지 기댓값 — 플레이어</p><ul>${expect(d.pl, d.plCasts)}</ul>
+    <p>마법별 데미지 기댓값 — AI</p><ul>${expect(d.ai, d.aiCasts)}</ul>
   </div>`;
 }
 /* 안개 연출: 구역 안에 옅은 구름 덩어리를 흩뿌려 천천히 일렁이게 함 */
