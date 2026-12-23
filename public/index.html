@@ -353,7 +353,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     manaCost: 40,
     cooldown: 8,
     damage: 30,
-    speed: 800,
+    speed: 550,
     duration: 3,
     width: 135,
     heightMul: 1.5,
@@ -7404,6 +7404,8 @@ const RUNEAI = (() => {
       crouchUntil: 0,
       hop: null,
       pjAt: -9,
+      sched: [], // 입력 시점이 뒤로 미뤄진 점프·대시 (예약 시각 도달 시 실행)
+      lastPlan: null, // 직전에 고른 이동 (걷기 방향 유지용)
       myVy: 0,
       myY: null,
       myT: 0,
@@ -7929,11 +7931,17 @@ const RUNEAI = (() => {
      * 후보 행동(걷기·제자리·숙이기(어려움)·점프·2단 점프·대시, 실행 시점은 지금~0.6초 뒤)마다 '내 몸의 미래 궤적'을 시뮬레이션해
      * 날아오는 투사체·폭발·상대 번개선과 겹치는 예상 피해를 계산하고, 행동 비용을 더해 가장 손해가 적은 행동을 고름.
      * 내 번개가 발동을 기다리는 중이면 '그 위치에서 발동했을 때 상대에게 맞을 이익'도 함께 비교해 선이 상대에 닿는 쪽으로 움직임 */
-    const GR = 1980,
-      AIRV = 760 * 0.92,
+    /* 물리 값은 게임 설정과 같은 값을 씀 (중력 = 월드 arcade 중력 f, 점프·대시 속도 = 플레이어 설정 p) */
+    const GR = f,
+      JUMP_V = p.jumpVelocity,
+      AIRV = JUMP_V * 0.92,
+      DASH_V = p.dashSpeed,
       CR_SPD = 0.4,
       DASH_T = 0.17,
-      DASH_INV = 0; // 대시 무적 시간 없음 (RULES.dashInvulnMs 와 맞춤)
+      DASH_INV = 0, // 대시 무적 시간 없음 (RULES.dashInvulnMs 와 맞춤)
+      PLAN_PAD = 4, // 몸 판정에 여유를 더함 (입력이 프레임 단위로 조금 늦을 수 있으므로)
+      TORNADO_EXTRA = 6, // 토네이도에 닿으면 띄움·둔화 비용을 피해 점수에 더함
+      STICK = 0.4; // 직전과 같은 걷기 방향은 이만큼 유리하게 봄 (방향이 번갈아 바뀌는 떨림 방지)
     const noticed = (k) => {
       let v = S.plans.get(k);
       if (v === undefined) {
@@ -7943,7 +7951,7 @@ const RUNEAI = (() => {
       }
       return v === 1;
     };
-    const pending = (k) => S.queue.some((q) => q.d[k]);
+    const pending = (k) => S.queue.some((q) => q.d[k] || q.d[k + "At"] !== undefined) || S.sched.some((s) => s.kind === k);
     /* 궤적 객체는 후보마다 새로 만들지 않고 재사용 (반환 배열은 다음 simMe 호출 때 덮어써지므로 호출한 쪽이 바로 쓰고 버려야 함) */
     const TRAJ = [],
       TRAJ_POOL = [];
@@ -7967,7 +7975,7 @@ const RUNEAI = (() => {
         if (!fired && (act.jump || act.dash) && t >= delay + (act.at || 0) - 1e-9) {
           fired = true;
           if (act.jump) {
-            if (h <= 0 && v <= 0) v = 760;
+            if (h <= 0 && v <= 0) v = JUMP_V;
             else if (airj > 0) v = AIRV;
           } else {
             dash = DASH_T;
@@ -7979,7 +7987,7 @@ const RUNEAI = (() => {
           cr = (t < delay ? curCr : !!act.crouch) && h <= 0 && dash <= 0,
           x0 = x;
         if (dash > 0) {
-          x += dir * 780 * dt;
+          x += dir * DASH_V * dt;
           v = 0;
           dash -= dt;
         } else {
@@ -8049,13 +8057,43 @@ const RUNEAI = (() => {
               break;
             }
           if (blk) break;
-          if (!st[i].inv && segRect(px, py, nx, ny, st[i].rect, p.radius * 0.6) !== null) {
-            dmg += p.damage;
+          if (!st[i].inv && segRect(px, py, nx, ny, st[i].rect, p.radius * 0.6 + PLAN_PAD) !== null) {
+            dmg += p.damage + (p.tornado ? TORNADO_EXTRA : 0);
             break;
           }
           px = nx;
           py = ny;
           tr += step;
+        }
+      }
+      /* 발사 전 암석(일제 발사 대기): 발사 순간 상대 위치를 향해 날아가는 암석 하나하나를 계산 */
+      for (const v of sim.volleys) {
+        if (v.done || v.team === me.team) continue;
+        const key = "v" + sim.volleys.indexOf(v);
+        if (!noticed(key)) continue;
+        const tl = (v.delay - (now - v.bornAt)) / 1000; // 발사까지 남은 시간
+        if (tl > last) continue;
+        // 암석은 발사 순간 시전자 쪽에서 가장 가까운 상대(=이 AI 몸)의 중심을 고정 조준함 → 그 시각의 내 위치를 씀
+        const here = at(Math.max(0, tl)),
+          ax = here.x,
+          ay = here.foot - me.hitH / 2;
+        for (let i = 0; i < v.count; i++) {
+          const o = v.rockPos(i);
+          const dx = ax - o.x,
+            dy = ay - o.y,
+            n = Math.hypot(dx, dy) || 1;
+          for (let k = 1; k < st.length; k++) {
+            const tt = st[k].t - tl;
+            if (tt < 0) continue;
+            const travel = v.spell.speed * tt;
+            if (travel > v.spell.range) break;
+            const px = o.x + (dx / n) * travel,
+              py = o.y + (dy / n) * travel;
+            if (!st[k].inv && distPointRect(px, py, st[k].rect) <= v.spell.radius * 0.6 + PLAN_PAD) {
+              dmg += v.spell.damage;
+              break;
+            }
+          }
         }
       }
       for (const a of sim.areas) {
@@ -8129,7 +8167,8 @@ const RUNEAI = (() => {
       const threat =
         sim.projectiles.some((p) => p.alive && p.team !== me.team) ||
         sim.beams.some((b) => !b.done && b.team !== me.team) ||
-        sim.areas.some((a) => !a.done && a.team !== me.team);
+        sim.areas.some((a) => !a.done && a.team !== me.team) ||
+        sim.volleys.some((v) => !v.done && v.team !== me.team);
       if (!mine && !threat) return;
       const delay = cfg.reactionDelay,
         dt = 0.03,
@@ -8140,6 +8179,10 @@ const RUNEAI = (() => {
       for (const b of sim.beams)
         if (!b.done && b.team !== me.team)
           T = Math.max(T, (b.delay - (now - b.bornAt)) / 1000 + 0.05);
+      // 발사 전 암석: 발사 시각 + 비행 시간(약 0.8초)까지 봐야 피할 수 있음
+      for (const v of sim.volleys)
+        if (!v.done && v.team !== me.team)
+          T = Math.max(T, (v.delay - (now - v.bornAt)) / 1000 + 0.8);
       T = Math.min(T, 1.3);
       const allowJ = canJump() && !pending("jump") && now - S.pjAt > 0.3,
         allowD = canDash(now) && !pending("dash");
@@ -8155,7 +8198,7 @@ const RUNEAI = (() => {
         cand.push({ mx: 0, crouch: true, cost: 0.15 });
         if (base !== 0) cand.push({ mx: base, crouch: true, cost: 0.15 });
       }
-      const offs = [0, 0.06, 0.12, 0.18, 0.24, 0.3, 0.36, 0.42, 0.5, 0.6];
+      const offs = Array.from({ length: 41 }, (_, i) => +(i * 0.015).toFixed(3)); // 0~0.6초, 15ms 간격
       if (allowJ)
         for (const m of new Set([base, -1, 0, 1]))
           for (const at of offs)
@@ -8174,16 +8217,28 @@ const RUNEAI = (() => {
       let best = null;
       for (const a of cand) {
         const st = simMe(a, T, dt, delay, now, wm);
-        const sc = felt(evalPlan(st, now, wr)) + a.cost - (mine ? beamGain(mine, st, now, L) : 0);
+        const stay = S.lastPlan && a.mx === S.lastPlan.mx && !a.jump && !a.dash && !a.crouch && S.lastPlan.kind === "walk" ? STICK : 0;
+        const sc = felt(evalPlan(st, now, wr)) + a.cost - (mine ? beamGain(mine, st, now, L) : 0) - stay;
         if (!best || sc < best.sc - 1e-6) best = { a, sc };
       }
       const a = best.a;
-      if (a === cand[0]) return;
+      if (a === cand[0]) {
+        S.lastPlan = null;
+        return;
+      }
       d.moveX = a.mx;
-      d.jump = !!(a.jump && !a.at);
-      d.dash = !!(a.dash && !a.at);
+      // 시점이 뒤인 점프·대시는 예약 (예전에는 at > 0 이면 버려졌음)
+      if (a.jump) {
+        if (a.at) d.jumpAt = a.at;
+        else d.jump = true;
+        S.pjAt = now;
+      }
+      if (a.dash) {
+        if (a.at) d.dashAt = a.at;
+        else d.dash = true;
+      }
       if (a.crouch) d.crouchFor = 0.28;
-      if (d.jump) S.pjAt = now;
+      S.lastPlan = { mx: a.mx, kind: a.jump ? "jump" : a.dash ? "dash" : a.crouch ? "crouch" : "walk" };
     }
     /** 가시벽 넘기: 상대 쪽 길을 막는 벽이 있으면 다가가 점프 → 정점 부근에서 2단 점프로 벽 위(높이 200)를 넘어감 */
     function hopMove(d, L, now) {
@@ -8253,22 +8308,12 @@ const RUNEAI = (() => {
     }
     function applyHazards(d, L, hz, now) {
       const delay = cfg.reactionDelay;
-      /* 폭발 예고: 범위 밖으로 벗어나기 (걸음으로 모자라면 대시) */
-      for (const h of hz.areas) {
-        const away = me.x >= h.a.x ? 1 : -1,
-          reach = speedNow() * Math.max(0, h.left - delay);
-        d.moveX = away;
-        if (reach < h.need && canDash(now)) d.dash = true;
-        break;
-      }
+      /* 폭발 예고·암석 대기는 planMove(피해 계산)가 판단함 (예전에는 여기서 방향을 고정해 덮어썼음) */
       /* 적의 안개 속이면 가장 가까운 가장자리로 빠져나오기 */
       if (hz.fog && !hz.areas.length) {
         const fr = hz.fog.getRect();
         d.moveX = me.x < fr.x + fr.w / 2 ? -1 : 1;
       }
-      /* 암석 일제 발사 대기 중: 가만히 서 있지 말고 움직여서 고정 조준을 빗나가게 하기 */
-      if (hz.volley && hz.volley.left < delay + 0.7 && !hz.areas.length && d.moveX === 0)
-        d.moveX = rng() < 0.5 ? 1 : -1;
       /* 투사체·번개선 회피는 planMove(시뮬레이션 플래너)가 담당 */
     }
 
@@ -8932,6 +8977,8 @@ const RUNEAI = (() => {
     }
     function apply(d, now) {
       S.moveX = d.moveX;
+      if (d.jumpAt !== undefined) S.sched.push({ at: now + ms(d.jumpAt), kind: "jump" });
+      if (d.dashAt !== undefined) S.sched.push({ at: now + ms(d.dashAt), kind: "dash" });
       S.aimY = d.aimY ?? 0;
       if (d.crouchFor) S.crouchUntil = now + ms(d.crouchFor);
       if (d.jump || d.dash) S.crouchUntil = 0;
@@ -8959,6 +9006,13 @@ const RUNEAI = (() => {
           S.queue.push({ at: now + ms(cfg.reactionDelay), d: think(now) });
         }
         while (S.queue.length && S.queue[0].at <= now) apply(S.queue.shift().d, now);
+        for (let k = S.sched.length - 1; k >= 0; k--) {
+          const s = S.sched[k];
+          if (s.at > now) continue;
+          S.sched.splice(k, 1);
+          if (s.kind === "jump" && canJump()) S.jump = true;
+          if (s.kind === "dash" && canDash(now)) S.dash = true;
+        }
       }
       const alive = me.alive && foe.alive;
       let moveX = alive ? S.moveX : 0,
@@ -8997,6 +9051,8 @@ const RUNEAI = (() => {
     }
     function reset() {
       S.queue.length = 0;
+      S.sched.length = 0;
+      S.lastPlan = null;
       S.moveX = 0;
       S.jump = S.dash = false;
       S.typing = null;
