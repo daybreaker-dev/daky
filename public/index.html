@@ -1996,11 +1996,12 @@ ce.rock = function (e, t) {
 };
 /* 설정 메뉴(톱니바퀴 버튼): 테스트 토글 4종 + 조작 키 변경. 마법 키 4개(I~IV, 내부 id 1~4)도 변경 가능 */
 /* 화면 표시 설정 (설정 창에서 켜고 끔, 브라우저에 저장). guide = 키 입력 중 '입력 가능한 마법' 목록 표시 */
-const UI = { guide: !0 },
+const UI = { guide: !0, stats: !0 }, // stats = 연습 모드 집계 (기본 켜짐)
   UI_KEY = `runeduel.ui`;
 try {
   let d = JSON.parse(localStorage.getItem(UI_KEY) || `null`);
   d && typeof d.guide == `boolean` && (UI.guide = d.guide);
+  d && typeof d.stats == `boolean` && (UI.stats = d.stats);
 } catch {}
 function SettingsUI(e) {
   let btn = document.querySelector(`.menu-btn[data-menu="keys"]`),
@@ -2111,7 +2112,7 @@ function SettingsUI(e) {
         )
         .join(
           ``,
-        )}</div><div class="st-msg">${msg}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button></section>`;
+        )}</div><div class="st-msg">${msg}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button><h4>기록</h4><div class="st-grid one"><button data-ui="stats">집계 ${UI.stats ? `켜짐` : `꺼짐`}</button><button data-stat="view">기록 보기</button><button data-stat="clear">기록 지우기</button></div></section>`;
       let sp = panel.querySelector(`.settings-panel`);
       if (sp) {
         let kids = [...sp.children],
@@ -2141,6 +2142,10 @@ function SettingsUI(e) {
       try {
         localStorage.setItem(UI_KEY, JSON.stringify(UI));
       } catch {}
+      render();
+    } else if (b.dataset.stat) {
+      if (b.dataset.stat === `view`) msg = statViewHtml();
+      else if (b.dataset.stat === `clear` && confirm(`연습 모드 기록을 모두 지울까요?`)) (statClear(), (msg = `기록을 지웠습니다.`));
       render();
     } else if (b.dataset.tg) {
       let k = b.dataset.tg;
@@ -2184,6 +2189,97 @@ function SettingsUI(e) {
     },
     !0,
   );
+}
+/* ───── 연습 모드 집계 (AI 상대) ─────
+ * 설정의 '집계' 토글(UI.stats, 기본 켜짐)이 켜져 있을 때만 모은다. 브라우저(localStorage)에 합계만 저장하고, 라운드가 끝날 때 저장한다.
+ * 저장 항목: 라운드 수, 플레이어·AI 마법별 누적 피해, AI 마법별 사용 횟수, 키 간격 합계, 콤보 소모 시간 합계(1·2·3 시작 / 4 시작 분리).
+ * 콤보 소모 시간 = 콤보의 첫 키 ~ 마법 시전 순간. 키 간격 = 같은 콤보 안에서 연속한 두 키 사이. 3초 넘게 비어 있으면 새 콤보로 본다.
+ */
+const STAT_KEY = `runeduel.stats`;
+function statLoad() {
+  try {
+    let d = JSON.parse(localStorage.getItem(STAT_KEY) || `null`);
+    if (d && d.v === 1) return d;
+  } catch {}
+  return { v: 1, rounds: 0, pl: {}, ai: {}, aiCasts: {}, names: {}, gap: { s: 0, n: 0 }, combo: { "123": { s: 0, n: 0 }, "4": { s: 0, n: 0 } } };
+}
+function statSave(d) {
+  try {
+    localStorage.setItem(STAT_KEY, JSON.stringify(d));
+  } catch {}
+}
+function statClear() {
+  try {
+    localStorage.removeItem(STAT_KEY);
+  } catch {}
+}
+class StatRec {
+  constructor(sim, me, foe) {
+    this.sim = sim;
+    this.me = me;
+    this.foe = foe;
+    this.d = statLoad();
+    this.comboStart = null;
+    this.comboGroup = `123`;
+    this.lastKey = 0;
+    sim.on(`damage`, (v) => this.damage(v));
+    sim.on(`cast`, (v) => this.cast(v));
+  }
+  key(k, t) {
+    if (this.comboStart === null || t - this.lastKey > 3000) {
+      this.comboStart = t;
+      this.comboGroup = k === `4` ? `4` : `123`;
+    } else {
+      this.d.gap.s += t - this.lastKey;
+      this.d.gap.n++;
+    }
+    this.lastKey = t;
+  }
+  cast(v) {
+    this.d.names[v.spell.id] = v.spell.name;
+    if (v.caster === this.foe) this.d.aiCasts[v.spell.id] = (this.d.aiCasts[v.spell.id] || 0) + 1;
+    if (v.caster === this.me && this.comboStart !== null) {
+      const g = this.d.combo[this.comboGroup];
+      g.s += this.lastKey - this.comboStart;
+      g.n++;
+      this.comboStart = null;
+    }
+  }
+  damage(v) {
+    if (v.spellId === undefined || !(v.amount > 0)) return;
+    if (v.target === this.me) this.d.ai[v.spellId] = (this.d.ai[v.spellId] || 0) + v.amount;
+    else if (v.target === this.foe) this.d.pl[v.spellId] = (this.d.pl[v.spellId] || 0) + v.amount;
+  }
+  round() {
+    this.d.rounds++;
+    statSave(this.d);
+  }
+}
+function statViewHtml() {
+  const d = statLoad();
+  if (!d.rounds) return `아직 집계된 라운드가 없습니다.`;
+  const nm = (id) => d.names[id] || id;
+  const top5 = (o) =>
+    Object.entries(o)
+      .map(([id, s]) => [id, s / d.rounds])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+  const rows = (arr) =>
+    arr.length ? arr.map(([id, v], i) => `<li>${i + 1}. ${nm(id)} — ${v.toFixed(1)}</li>`).join(``) : `<li>없음</li>`;
+  const avg = (g) => (g.n ? `${(g.s / g.n).toFixed(0)}ms (${g.n}회)` : `없음`);
+  const casts = Object.entries(d.aiCasts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, n]) => `<li>${nm(id)} — ${n}회</li>`)
+    .join(``) || `<li>없음</li>`;
+  return `<div class="stat-view">
+    <b>라운드 ${d.rounds}회 기준</b>
+    <p>플레이어 라운드당 평균 피해 (상위 5)</p><ol>${rows(top5(d.pl))}</ol>
+    <p>AI 라운드당 평균 피해 (상위 5)</p><ol>${rows(top5(d.ai))}</ol>
+    <p>평균 키 간격: ${avg(d.gap)}</p>
+    <p>평균 콤보 소모 시간 (1·2·3 시작): ${avg(d.combo["123"])}</p>
+    <p>평균 콤보 소모 시간 (4 시작): ${avg(d.combo["4"])}</p>
+    <p>마법별 AI 사용 횟수</p><ul>${casts}</ul>
+  </div>`;
 }
 /* 안개 연출: 구역 안에 옅은 구름 덩어리를 흩뿌려 천천히 일렁이게 함 */
 const NOFX = new Proxy(
@@ -3657,6 +3753,7 @@ class PracticeMatch extends DuelMatch {
   hookEvents() {
     let sim = this.scene.sim,
       me = this.scene.player.c;
+    if (UI.stats) this.scene.statsRec = new StatRec(sim, me, this.foe.c);
     sim.on(`down`, (v) => {
       if (!this.roundLive || this.roundOver || this.over) return;
       v.target === me
@@ -3677,6 +3774,7 @@ class PracticeMatch extends DuelMatch {
   }
   endRound(w) {
     (this.markRoundOver(), this.score[w]++, this.ui.score(), this.ui.refresh());
+    if (this.scene.statsRec) this.scene.statsRec.round();
     let win = w === this.side;
     this.ui.banner(
       win ? `${this.round}라운드 승리!` : `${this.round}라운드 패배`,
@@ -7380,6 +7478,7 @@ const RUNEAI = (() => {
       hooks = o.hooks || {};
     const cfg = { ...AI_TUNING, ...(o.config || {}) },
       env = { ...AI_ENV, ...(o.env || {}) };
+    // AI가 쓰는 마법 = 지금 게임에 있는 마법 목록(sim.spells). 앞으로 추가될 마법은 AI가 대응만 하고, 쓰는 법은 가르치지 않음.
     const ms = (x) => x * 1000,
       spells = sim.spells,
       byId = {};
@@ -10443,6 +10542,7 @@ var Be = `
       return this.player.c.input;
     }
     onSpellKey(e, t) {
+      if (this.statsRec && this.statsRec.sim === this.sim) this.statsRec.key(e, t);
       this.sim.pressSpellKey(this.player.c, e, t, () => ({
         ...this.aimCtl.compute(this.player),
         view: ((w) => ({ left: w.x, right: w.x + w.width, top: w.y, bottom: w.y + w.height }))(
