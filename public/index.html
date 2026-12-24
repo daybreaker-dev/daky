@@ -9953,13 +9953,12 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
       if (t >= this.delay) return (this.sp.destroy(), !1);
       let { a, b: z } = this.sim.beamLine(this.b),
         dx = z.x - a.x,
-        dy = z.y - a.y,
-        L = Math.hypot(dx, dy) || 1;
+        dy = z.y - a.y;
       return (
         this.sp
           .setPosition(a.x, a.y)
           .setRotation(Math.atan2(dx, -dy))
-          .setScale(1, L / 178)
+          .setScale(1)
           .setFrame(`b${7 + Math.min(6, Math.floor((t / this.delay) * 7))}`),
         !0
       );
@@ -9968,8 +9967,7 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
   BoltFx = class {
     constructor(e, from, to, { duration: d = 0.45 } = {}, o = 0) {
       let dx = to.x - from.x,
-        dy = to.y - from.y,
-        L = Math.hypot(dx, dy) || 1;
+        dy = to.y - from.y;
       ((this.first = 14),
         (this.count = 94),
         (this.life = d * 1e3),
@@ -9978,7 +9976,7 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
         (this.sp = e.add
           .sprite(from.x, from.y, `bolt`, `b14`)
           .setOrigin(0.5, 0.923)
-          .setScale(1, L / 178)
+          .setScale(1)
           .setRotation(Math.atan2(dx, -dy))
           .setBlendMode(_e)
           .setDepth(_.projectile + 1)));
