@@ -9964,31 +9964,24 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
       );
     }
   },
+  /* 발동 순간: 마법진은 예고 때 펼쳐진 모양(프레임 13)을 그대로 두고, 기둥은 연장 직선과 같은 색의 하나짜리 직선으로 from→to 를 그림.
+     직선은 발동 뒤 스킬 지속시간 동안 점점 흐려짐. 판정은 sim 쪽 그대로 */
   BoltFx = class {
     constructor(e, from, to, { duration: d = 0.45 } = {}, o = 0) {
       let dx = to.x - from.x,
-        dy = to.y - from.y,
-        L = Math.hypot(dx, dy) || 1;
-      ((this.first = 14),
-        (this.count = 94),
-        (this.life = d * 1e3),
-        (this.frameMs = (d * 1e3) / 94),
+        dy = to.y - from.y;
+      ((this.life = d * 1e3),
         (this.bornAt = o),
+        (this.from = from),
+        (this.to = to),
         (this.sp = e.add
-          .sprite(from.x, from.y, `bolt`, `b14`)
+          .sprite(from.x, from.y, `bolt`, `b13`)
           .setOrigin(0.5, 0.923)
           .setScale(1.25)
           .setRotation(Math.atan2(dx, -dy))
           .setBlendMode(_e)
-          .setDepth(_.projectile + 1)));
-      /* 기둥 끝(스프라이트 끝 약 222px)에서 목표 지점까지 같은 색 직선으로 이음 */
-      let tip = 178 * 1.25;
-      this.from = from;
-      this.to = to;
-      this.ux = dx / L;
-      this.uy = dy / L;
-      this.span = L > tip ? [from.x + this.ux * tip, from.y + this.uy * tip] : null;
-      this.g = e.add.graphics().setBlendMode(_e).setDepth(_.projectile + 1);
+          .setDepth(_.projectile + 1)),
+        (this.g = e.add.graphics().setBlendMode(_e).setDepth(_.projectile + 1)));
       let n = e.fx;
       (n.burst(`electric`, to.x, to.y, 16),
         n.burst(`electric`, from.x, from.y, 8),
@@ -9998,19 +9991,17 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
     update(e) {
       let t = e - this.bornAt;
       if (t >= this.life) return (this.sp.destroy(), this.g.destroy(), !1);
-      this.sp.setFrame(`b${this.first + Math.min(this.count - 1, Math.floor(t / this.frameMs))}`);
-      let a = 1 - t / this.life;
+      let a = 1 - t / this.life,
+        f = this.from,
+        z = this.to;
+      /* 기둥 단면: 흰 심(30px) · 가운데 푸른 빛(50px) · 바깥 빛(76px), 연장 직선과 같은 색 */
       this.g.clear();
-      if (this.span) {
-        let [x1, y1] = this.span;
-        /* 기둥과 같은 밝기 층: 바깥 빛 → 가운데 푸른 빛 → 흰 심 (스프라이트 기둥 단면 기준, 1.25배) */
-        (this.g.lineStyle(76, 0xccd8f4, 0.16 * a),
-          this.g.lineBetween(x1, y1, this.to.x, this.to.y),
-          this.g.lineStyle(50, 0xcad8f4, 0.4 * a),
-          this.g.lineBetween(x1, y1, this.to.x, this.to.y),
-          this.g.lineStyle(30, 0xffffff, 1 * a),
-          this.g.lineBetween(x1, y1, this.to.x, this.to.y));
-      }
+      (this.g.lineStyle(76, 0xccd8f4, 0.16 * a),
+        this.g.lineBetween(f.x, f.y, z.x, z.y),
+        this.g.lineStyle(50, 0xcad8f4, 0.4 * a),
+        this.g.lineBetween(f.x, f.y, z.x, z.y),
+        this.g.lineStyle(30, 0xffffff, 1 * a),
+        this.g.lineBetween(f.x, f.y, z.x, z.y));
       return !0;
     }
   },
