@@ -9958,7 +9958,7 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
         this.sp
           .setPosition(a.x, a.y)
           .setRotation(Math.atan2(dx, -dy))
-          .setScale(1)
+          .setScale(1.25)
           .setFrame(`b${7 + Math.min(6, Math.floor((t / this.delay) * 7))}`),
         !0
       );
@@ -9967,7 +9967,8 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
   BoltFx = class {
     constructor(e, from, to, { duration: d = 0.45 } = {}, o = 0) {
       let dx = to.x - from.x,
-        dy = to.y - from.y;
+        dy = to.y - from.y,
+        L = Math.hypot(dx, dy) || 1;
       ((this.first = 14),
         (this.count = 94),
         (this.life = d * 1e3),
@@ -9976,10 +9977,18 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
         (this.sp = e.add
           .sprite(from.x, from.y, `bolt`, `b14`)
           .setOrigin(0.5, 0.923)
-          .setScale(1)
+          .setScale(1.25)
           .setRotation(Math.atan2(dx, -dy))
           .setBlendMode(_e)
           .setDepth(_.projectile + 1)));
+      /* 기둥 끝(스프라이트 끝 약 222px)에서 목표 지점까지 같은 색 직선으로 이음 */
+      let tip = 178 * 1.25;
+      this.from = from;
+      this.to = to;
+      this.ux = dx / L;
+      this.uy = dy / L;
+      this.span = L > tip ? [from.x + this.ux * tip, from.y + this.uy * tip] : null;
+      this.g = e.add.graphics().setBlendMode(_e).setDepth(_.projectile + 1);
       let n = e.fx;
       (n.burst(`electric`, to.x, to.y, 16),
         n.burst(`electric`, from.x, from.y, 8),
@@ -9988,8 +9997,17 @@ var fe = `"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", 
     }
     update(e) {
       let t = e - this.bornAt;
-      if (t >= this.life) return (this.sp.destroy(), !1);
+      if (t >= this.life) return (this.sp.destroy(), this.g.destroy(), !1);
       this.sp.setFrame(`b${this.first + Math.min(this.count - 1, Math.floor(t / this.frameMs))}`);
+      let a = 1 - t / this.life;
+      this.g.clear();
+      if (this.span) {
+        let [x1, y1] = this.span;
+        (this.g.lineStyle(12, 0xc8dcff, 0.35 * a),
+          this.g.lineBetween(x1, y1, this.to.x, this.to.y),
+          this.g.lineStyle(4, 0xffffff, 0.9 * a),
+          this.g.lineBetween(x1, y1, this.to.x, this.to.y));
+      }
       return !0;
     }
   },
