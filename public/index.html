@@ -2310,6 +2310,7 @@ const SFX_VOLUME = 0.5,
       master = null,
       noiseBuf = null,
       lastLocked = -1,
+      lastHit = -1,
       ivBuf = null,
       ivLoading = !1,
       ivSrc = null,
@@ -2507,6 +2508,20 @@ const SFX_VOLUME = 0.5,
         tone(c, `square`, 196, 196, t, 0.07, 0.16, 0.003);
         tone(c, `square`, 185, 185, t + 0.1, 0.09, 0.16, 0.003);
       },
+      /* 피격: 둔탁한 '퍽' (맞은 양이 많을수록 크게, 여러 번 맞아도 60ms 간격으로만 울림) */
+      hit(amount) {
+        if (!(amount > 0)) return;
+        let c = ready();
+        if (!c) return;
+        let now = c.currentTime;
+        if (now - lastHit < 0.06) return;
+        lastHit = now;
+        let t = now + 0.005,
+          g = Math.min(0.5, 0.3 + amount / 200);
+        tone(c, `sine`, 200, 60, t, 0.16, g, 0.004);
+        tone(c, `triangle`, 520, 300, t, 0.04, g * 0.5, 0.002);
+        noise(c, t, 0.08, g * 0.5, 1400, 300, 0.9, `lowpass`);
+      },
       /* ── UI 효과음 ── */
       uiMove() {
         let c = ready();
@@ -2584,6 +2599,60 @@ const SFX_VOLUME = 0.5,
     };
   })();
 SFX.preload();
+/* ───── 배경음(BGM) ─────
+ * 화면마다 곡을 바꿔 루프로 튼다. 시작 화면 → 시작화면 곡, 훈련장 → 훈련장 곡, 싱글·멀티 대전 → 전투 곡.
+ * 음원은 index.html 옆 audio/ 폴더에 따로 둔다 (base64 인라인 X → 페이지 용량이 커지지 않음).
+ * 브라우저 자동재생 정책 때문에, 사용자가 처음 클릭하거나 키를 누르기 전에는 재생하지 않고
+ * 그 입력 순간에 현재 설정된 곡을 튼다.
+ */
+const BGM_TRACKS = {
+  start: `audio/bgm_start.mp3`,
+  training: `audio/bgm_training.mp3`,
+  battle: `audio/bgm_battle.mp3`,
+};
+const BGM = (() => {
+  const VOL = 0.35;
+  const els = {};
+  let want = `start`,
+    unlocked = false;
+  const el = (name) => {
+    if (!els[name]) {
+      const a = new Audio(BGM_TRACKS[name]);
+      a.loop = true;
+      a.preload = `auto`;
+      a.volume = VOL;
+      els[name] = a;
+    }
+    return els[name];
+  };
+  const play = () => {
+    if (!unlocked || !want) return;
+    try {
+      el(want).play().catch(() => {});
+    } catch (_) {}
+  };
+  const set = (name) => {
+    if (name === want) return;
+    try {
+      if (want) el(want).pause();
+    } catch (_) {}
+    want = name;
+    try {
+      el(want).currentTime = 0;
+    } catch (_) {}
+    play();
+  };
+  const unlock = () => {
+    if (unlocked) return;
+    unlocked = true;
+    window.removeEventListener(`pointerdown`, unlock, true);
+    window.removeEventListener(`keydown`, unlock, true);
+    play();
+  };
+  window.addEventListener(`pointerdown`, unlock, true);
+  window.addEventListener(`keydown`, unlock, true);
+  return { set };
+})();
 /* 소환물 화면 객체: 코어의 entity 를 단순한 도형으로 표시 (전용 그림이 생기면 이 클래스에서 스프라이트로 교체) */
 class EntityView {
   constructor(e, t) {
@@ -10336,7 +10405,7 @@ var Be = `
                 `방패가 ${e.absorbed} 흡수 (남은 ${e.shieldLeft})${e.amount ? ` · 관통 피해 -${e.amount}` : ``}`,
                 `good`,
               )
-            : this.log(`피해를 입었습니다 -${e.amount}  (HP ${e.hpLeft})`, `bad`);
+            : (this.log(`피해를 입었습니다 -${e.amount}  (HP ${e.hpLeft})`, `bad`), SFX?.hit(e.amount));
     }
     log(e, t = `info`) {
       let n = document.createElement(`div`);
@@ -10817,6 +10886,7 @@ window.Rune = {
   scene: () => activeScene,
   keys: () => KM,
   sfx: SFX,
+  bgm: BGM,
   /** 시작 메뉴가 설정: 결투 화면 모드(single/multi/null), 설정 창 진입 경로(start/null) */
   menuMode: null,
   settingsMode: null,
@@ -10954,6 +11024,7 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
     items.forEach((el, k) => el.classList.toggle(`is-focus`, k === i));
   };
   function show() {
+    window.Rune?.bgm?.set(`start`);
     document.body.classList.add(`start-open`);
     root.classList.remove(`sm-gone`);
     requestAnimationFrame(() => root.classList.remove(`sm-off`));
@@ -10988,6 +11059,7 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
     },
     training() {
       window.Rune?.ensureGame();
+      window.Rune?.bgm?.set(`training`);
       hide();
     },
     codex() {
@@ -11208,6 +11280,7 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   }
   /* 싱글/멀티에서 대전이 시작되면 시작 화면을 치움 */
   window.addEventListener(`rune:match-start`, () => {
+    window.Rune?.bgm?.set(`battle`);
     hide();
     window.Rune?.sfx?.matchStart();
   });

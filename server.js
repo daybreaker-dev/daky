@@ -19,7 +19,7 @@ const BETWEEN_ROUNDS_MS = 2500; // 라운드 종료 후 다음 라운드까지
 const MAX_MSG_BYTES = 16 * 1024;
 const RELAY_TYPES = new Set(['st', 'cast', 'dmg', 'fx', 'act']);
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.json': 'application/json' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
