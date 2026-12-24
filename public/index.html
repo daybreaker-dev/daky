@@ -2613,8 +2613,10 @@ const BGM_TRACKS = {
 const BGM = (() => {
   const VOL = 0.35;
   const els = {};
+  const DELAY_MS = 1000;
   let want = `start`,
-    unlocked = false;
+    unlocked = false,
+    timer = 0;
   const el = (name) => {
     if (!els[name]) {
       const a = new Audio(BGM_TRACKS[name]);
@@ -2631,6 +2633,11 @@ const BGM = (() => {
       el(want).play().catch(() => {});
     } catch (_) {}
   };
+  /* 곡을 바꾼 뒤 1초 쉬었다가 재생 (화면 전환 직후 바로 터지지 않게) */
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(play, DELAY_MS);
+  };
   const set = (name) => {
     if (name === want) return;
     try {
@@ -2640,14 +2647,14 @@ const BGM = (() => {
     try {
       el(want).currentTime = 0;
     } catch (_) {}
-    play();
+    schedule();
   };
   const unlock = () => {
     if (unlocked) return;
     unlocked = true;
     window.removeEventListener(`pointerdown`, unlock, true);
     window.removeEventListener(`keydown`, unlock, true);
-    play();
+    schedule();
   };
   window.addEventListener(`pointerdown`, unlock, true);
   window.addEventListener(`keydown`, unlock, true);
