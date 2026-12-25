@@ -11,6 +11,7 @@ Render에 올리면 **게임 주소 = 결투 서버 주소**가 되어 따로 �
    server.js
    render.yaml
    public/index.html
+   public/fifth.js
    ```
 2. [Render](https://render.com) → **New → Web Service** → 방금 만든 GitHub 저장소 선택
    - Runtime: **Node**
@@ -33,6 +34,8 @@ Render에 올리면 **게임 주소 = 결투 서버 주소**가 되어 따로 �
 - Render 무료 서버는 한동안 접속이 없으면 잠듭니다. 처음 접속할 때 깨어나는 데 최대 1분 정도 걸릴 수 있습니다.
 - `index.html`을 파일로 직접 열었을 때는 결투 창에 **서버 주소** 칸이 생깁니다. Render 주소를 넣으면 됩니다.
 - 게임을 수정했을 때는 `public/index.html`만 바꿔서 GitHub에 올리면 Render가 자동으로 다시 배포합니다.
+- `public/fifth.js`는 제5법 연출 그림과 효과음입니다. `public/index.html`과 함께 올려야 합니다.
+- `public/audio/bgm_fifth.mp3`는 제5법 적발 상태의 배경음악입니다. 함께 올려야 합니다.
 - 상태 확인 주소: `/healthz`
 
 ## 동기화 방식 (개발용 메모)
