@@ -428,14 +428,14 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     combo: `3213`,
     manaCost: 30,
     cooldown: 8,
-    damage: 5, // 초당 피해
+    damage: 10, // 초당 피해
     duration: 6,
     tick: 0.25, // 피해를 주는 간격(초). 소수 피해는 모아서 정수로 줌
-    range: 320, // 부채꼴 반지름
-    angle: 70, // 부채꼴 전체 각도(도)
+    range: 240, // 불길 길이(부채꼴 반지름)
+    angle: 30, // 불길 퍼짐 전체 각도(도). 한 줄기
     color: 0xff7a2a,
     ai: { skip: true },
-    desc: `입에서 불길을 뿜어, 바라보는 쪽 부채꼴 범위를 6초 동안 태웁니다. 범위 안의 상대는 초당 5의 피해를 받습니다. 시전자가 움직이면 부채꼴도 함께 따라갑니다.`,
+    desc: `지팡이 끝에서 불길 한 줄기를 6초 동안 뿜습니다. 불길 안의 상대는 초당 10의 피해를 받습니다. 시전자가 움직이면 불길도 함께 따라갑니다.`,
   },
   {
     id: `cheonyeojubak`,
@@ -8918,9 +8918,9 @@ SIMCORE.WORLD_KINDS.redCross = {
     o.active = !1;
   },
 };
-/* 화염 방사 판정: 시전자 가슴에서 바라보는 쪽으로 펼쳐지는 부채꼴. 시전자를 따라다니며 방향도 매 틱 갱신 */
+/* 화염 방사 판정: 지팡이 끝(빛 나는 곳)에서 바라보는 쪽으로 뻗는 좁은 부채꼴. 시전자를 따라다니며 방향도 매 틱 갱신 */
 function flameHits(o, rect) {
-  const c = o.caster.center(),
+  const c = { x: o.x, y: o.y },
     pts = [
       [rect.x + rect.w / 2, rect.y + rect.h / 2],
       [rect.x, rect.y],
@@ -8971,9 +8971,9 @@ SIMCORE.WORLD_KINDS.flame = {
   step(sim, o, dt) {
     if (!o.caster.alive) return (o.active = !1);
     const c = o.caster.center();
-    o.x = c.x;
-    o.y = c.y;
     o.dir = o.caster.facing >= 0 ? 1 : -1;
+    o.x = c.x + o.ox * o.dir; // 지팡이 끝 위치 (시전 때의 오프셋을 바라보는 방향에 맞춰 따라감)
+    o.y = c.y + o.oy;
     for (const t of sim.targetsOf(o.team)) {
       if (!flameHits(o, t.hitRect())) {
         o.acc.delete(t);
@@ -9429,7 +9429,7 @@ SIMCORE.registerKind(`ice`, {
 const FLAME_SHEET = `assets/img/adc38a0c566a.webp`,
   FLAME_CELL = [150, 106],
   FLAME_FRAMES = 23,
-  FLAME_TILT = [-0.34, 0, 0.34]; // 줄기 세 개를 부채처럼 펼침 (라디안)
+  FLAME_TILT = [0]; // 한 줄기 (라디안 기울기 없음)
 /** 그림을 장면마다 한 번 텍스처로 올리고 애니메이션을 만듦 (ensureBloom 과 같은 방식) */
 function ensureFlame(scene, cb) {
   const ready = () => {
@@ -9493,19 +9493,23 @@ class FlameView {
 }
 SIMCORE.registerKind(`flame`, {
   required: [`range`, `duration`, `tick`, `angle`],
-  handler(sim, { caster, spell, damage }) {
-    const p = caster.center();
+  handler(sim, { caster, spell, damage, aim }) {
+    const p = caster.center(),
+      dir = caster.facing >= 0 ? 1 : -1,
+      tip = aim?.origin ?? p; // 지팡이 빛이 나오는 자리 (라이트닝·발사체와 같은 기준)
     sim.spawnWorldObject(`flame`, {
       active: !0,
       team: caster.team,
       caster,
       spell,
       dps: damage,
-      dir: caster.facing >= 0 ? 1 : -1,
+      dir,
       range: spell.range,
       half: ((spell.angle / 2) * Math.PI) / 180,
-      x: p.x,
-      y: p.y,
+      ox: (tip.x - p.x) * dir, // 시전자 중심에서 지팡이 끝까지 (바라보는 쪽 기준)
+      oy: tip.y - p.y,
+      x: tip.x,
+      y: tip.y,
       acc: new Map(),
       expiresAt: sim.now + spell.duration * 1e3,
     });
