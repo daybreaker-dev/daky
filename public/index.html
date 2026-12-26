@@ -11237,6 +11237,10 @@ function GuideUI() {
         title: `마법`,
         html: `<h4>&lt;마법&gt;</h4><p>${rk(1)} ${rk(2)} ${rk(3)} ${rk(4)} 4가지를 4번 입력하여 발동합니다. (${rk(4)}로 시작하는 고위 마법은 예외)<br>${rk(4)}를 제외한 각 마법은 상징하는 속성과 특성이 있습니다.<br>주로 첫 키의 마법의 속성이나 특성에 따라 마법이 결정됩니다.</p><p>${rk(1)} 마법 I: 대지, 자연, 보호<br>${rk(2)} 마법 II: 물, 바람, 흐름<br>${rk(3)} 마법 III: 불, 번개, 폭발<br>${rk(4)} 마법 IV: 처음 입력 시 고위 마법 발동, 2번째 이후부터는 마법 시전 취소</p><p>존재하지 않는 마법 입력 시 반동으로 마나가 감소 및 이동 제한이 적용됩니다.</p>`,
       },
+      {
+        title: `마법 발견`,
+        html: `<h4>&lt;마법 발견&gt;</h4><p>도감에서 <b>???</b>로 보이는 마법은 아직 발견하지 않은 마법입니다.</p><p>그 마법을 발동하면 발견됩니다. 조합이 긴 고위 마법과 제5법은 앞 5키를 입력하는 순간 발견됩니다.</p><p>발견하면 화면 상단에 <b>발견: 마법 이름</b>이 뜨고, 도감과 입력 가이드에 나타납니다. 발견 기록은 이 브라우저에 저장되며, 설정에서 초기화할 수 있습니다.</p>`,
+      },
     ],
     root = document.createElement(`div`);
   root.className = `guide`;
@@ -11319,17 +11323,18 @@ function CodexUI() {
   panel.hidden = !0;
   document.body.appendChild(panel);
   panel.addEventListener(`mousedown`, (e) => e.preventDefault());
-  /* 발견된 마법만 그림. 열 때마다 다시 그려서 방금 발견한 마법도 바로 나타남 */
+  /* 발견되지 않은 발견형 마법은 '???' 행으로 자리만 보임 (상세는 '발견되지 않음'). 열 때마다 다시 그려서 방금 발견한 마법도 바로 나타남 */
   const listHTML = () =>
     groups
       .map((g) => {
-        const rows = I.filter((e) => grp(e) === g && !e.codexHide && spellKnown(e));
+        const rows = I.filter((e) => grp(e) === g && !e.codexHide);
         return rows.length
           ? `<div class="cx-gh">${RULE_ATTRS[g].name}${RULE_ATTRS[g].sub ? `<small>${RULE_ATTRS[g].sub}</small>` : ``}</div>` +
               rows
-                .map(
-                  (e) =>
-                    `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : keys(e.combo)}</span></button>`,
+                .map((e) =>
+                  spellKnown(e)
+                    ? `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : keys(e.combo)}</span></button>`
+                    : `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>???</span><span class="cx-keys"></span></button>`,
                 )
                 .join(``)
           : ``;
@@ -11341,7 +11346,7 @@ function CodexUI() {
     sel = 0,
     pick = (n) => {
       let dir = n >= sel ? 1 : -1;
-      while (I[n] && (I[n].codexHide || !spellKnown(I[n]))) n += dir;
+      while (I[n] && I[n].codexHide) n += dir;
       if (!I[n]) return;
       sel = n;
       let e = I[sel];
@@ -11349,6 +11354,10 @@ function CodexUI() {
         let on = +r.dataset.i === sel;
         (r.classList.toggle(`on`, on), on && r.scrollIntoView({ block: `nearest` }));
       });
+      if (!spellKnown(e)) {
+        det.innerHTML = `<div class="cx-title"><h4>???</h4></div><p style="color:var(--muted)">발견되지 않음</p>`;
+        return;
+      }
       let st = STAT.filter(([k]) => typeof e[k] == `number`)
         .map(([k, l, u]) => `<div><span>${l}</span><b>${k === `duration` && e[k] >= 86400 ? `무한` : e[k] + u}</b></div>`)
         .join(``);
