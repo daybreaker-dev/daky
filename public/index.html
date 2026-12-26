@@ -575,6 +575,38 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `[고위] 시전자 위치에서 바람 칼날 여러 개를 바라보는 방향으로 부채꼴로 날립니다. 가까울수록 더 많이 맞습니다.`,
   },
   {
+    id: `blackCoffin`,
+    name: `흑관`,
+    category: `attack`,
+    kind: `coffin`,
+    attr: `1`,
+    /* 90키. 10키씩 9줄 */
+    combo: [
+      `4123123123`,
+      `1122332211`,
+      `3213213213`,
+      `1112223331`,
+      `2312312312`,
+      `3322112233`,
+      `1212232331`,
+      `3331112223`,
+      `1231231233`,
+    ].join(``),
+    manaCost: 100,
+    cooldown: 90,
+    damage: 10,
+    count: 9,
+    tick: 0.2, // 찌르는 간격(초)
+    track: 0.7, // 이때까지 상대를 따라다님
+    shut: 0.95, // 관이 닫히는 때. track 과의 사이가 빠져나갈 틈
+    duration: 3,
+    width: 180,
+    height: 230,
+    color: 0x7a3cff,
+    ai: { skip: true },
+    desc: `[고위] 90개의 키를 끝까지 입력해 발동합니다. 가장 가까운 상대를 거리와 관계없이 따라가 검은 관에 가두고, 움직임과 마법을 막은 채 9번 찌릅니다. 관이 멈춘 뒤 닫히기 직전에 대시하면 빠져나갈 수 있습니다. 입력하는 동안 10키마다 검은 판이 하나씩 떠올라 상대에게도 보입니다.`,
+  },
+  {
     id: `fifthMagic`,
     name: `제5법`,
     category: `buff`,
@@ -2766,7 +2798,7 @@ const SFX_VOLUME = 0.5,
         }
       },
       cast(spell) {
-        if (spell?.kind === `fifth`) return; // 전용 연출음이 따로 있음
+        if (spell?.kind === `fifth` || spell?.kind === `coffin`) return; // 전용 연출음이 따로 있음
         let c = ready();
         if (!c) return;
         let t = c.currentTime + 0.01,
@@ -2786,6 +2818,28 @@ const SFX_VOLUME = 0.5,
           tone(c, `sawtooth`, 320, 880, t, 0.22, 0.12);
           tone(c, `sine`, 660, 1320, t + 0.03, 0.2, 0.16);
           tone(c, `sine`, 1760, 2200, t + 0.09, 0.12, 0.06, 0.003);
+        }
+      },
+      /* 흑관: 솟음(rise) → 닫힘(shut) → 꿰뚫음(stab) → 부서짐(break) */
+      coffin(k) {
+        let c = ready();
+        if (!c) return;
+        let t = c.currentTime + 0.005;
+        if (k === `rise`) {
+          tone(c, `sawtooth`, 42, 95, t, 0.95, 0.4, 0.3);
+          tone(c, `sine`, 58, 130, t, 0.95, 0.5, 0.2);
+          noise(c, t, 0.95, 0.3, 160, 1500, 0.9, `lowpass`);
+        } else if (k === `shut`) {
+          tone(c, `sine`, 130, 30, t, 0.8, 0.8, 0.004);
+          tone(c, `square`, 74, 40, t, 0.3, 0.25, 0.003);
+          noise(c, t, 0.35, 0.5, 1800, 120, 0.8, `lowpass`);
+        } else if (k === `stab`) {
+          noise(c, t, 0.1, 0.4, 6500, 1500, 1.4);
+          tone(c, `triangle`, 1250, 300, t, 0.13, 0.22, 0.002);
+        } else {
+          tone(c, `sine`, 110, 34, t, 0.6, 0.6, 0.004);
+          noise(c, t, 0.6, 0.5, 5200, 500, 0.8);
+          for (let i = 0; i < 6; i++) tone(c, `sine`, 1500 + i * 370, 900 + i * 210, t + i * 0.045, 0.2, 0.07, 0.003);
         }
       },
       /* 제5법 연출음: public/fifth.js 의 FIFTH_SFX 를 미리 풀어 두었다가 재생 */
@@ -3441,6 +3495,7 @@ function RemoteWizard(scene, x, y) {
             s.aa !== void 0 && (c.aimDir = { x: Math.cos(s.aa), y: Math.sin(s.aa) }));
           c.shield &&
             (s.sh >= 0 ? (c.shield.hp = Math.min(c.shield.max, s.sh)) : (c.shield = null));
+          c.coffinKeys = s.ck ?? 0;
           s !== this.bfSeen && ((this.bfSeen = s), sim.syncBuffs(c, s.bf || [], sim.now));
           (s.an &&
             s.an !== this.curAnim &&
@@ -3908,6 +3963,7 @@ class PvpMatch extends DuelMatch {
         inv: e.sim.now < c.invulnUntil ? 1 : 0,
         lk: c.alive && p.spellLocked ? 1 : 0,
         tag: c.alive && inp && inp.active ? inp.buffer[0] : null,
+        ck: coffinKeys(c), // 흑관 입력 진행 (상대 화면의 예고)
         orb: [a.orbColor, Math.round(a.orbPower * 100) / 100, a.orbKey, a.orbFlash ? 1 : 0],
         aa: c.aimDir ? Math.round(Math.atan2(c.aimDir.y, c.aimDir.x) * 100) / 100 : 0,
         sh: c.shield ? Math.round(c.shield.hp) : -1,
@@ -6845,7 +6901,8 @@ const SIMCORE = (() => {
             now,
           );
           this.emit("buff:add", { target, spell: sp });
-        } else if (sp.kind === "status")
+        } else if (sp.kind === "coffin") this.applyStatus(target, coffinStatus(sp, dur));
+        else if (sp.kind === "status")
           this.applyStatus(target, {
             id: sp.id,
             name: sp.name,
@@ -9603,6 +9660,253 @@ SIMCORE.registerKind(`flame`, {
     sim.on(`flame:start`, ({ flame: o }) => scene.addEffect(new FlameView(scene, o)));
   },
 });
+/* ───────── 흑관 (90키) ─────────
+ * 시간표(초): track 까지 상대를 따라다님 → 자리를 고정 → shut 에 닫힘(이때 안에 있으면 갇힘) → tick 마다 count 번 찌름 → duration 에 부서짐.
+ * 온라인: 시전은 cast 메시지로 양쪽에서 재현되고, 갇힘과 피해는 맞는 쪽 화면이 판정 */
+const coffinStatus = (s, duration, source) => ({
+  id: s.id,
+  name: s.name,
+  color: 0x9a5cff,
+  duration,
+  tags: [`root`, `silence`],
+  source,
+  harmful: !0,
+});
+SIMCORE.WORLD_KINDS.coffin = {
+  list: `coffins`,
+  startEvent: `coffin:start`,
+  step(sim, o) {
+    const s = o.spell,
+      t = (sim.now - o.bornAt) / 1e3;
+    if (t < s.track && o.target?.alive) {
+      const p = o.target.center();
+      ((o.x = p.x), (o.y = p.y));
+    }
+    if (t < s.shut) return;
+    if (!o.caught) {
+      o.caught = sim.targetsOf(o.team).filter((c) => {
+        const h = c.hitRect();
+        return Math.abs(h.x + h.w / 2 - o.x) <= (s.width + h.w) / 2 && Math.abs(h.y + h.h / 2 - o.y) <= (s.height + h.h) / 2;
+      });
+      for (const c of o.caught)
+        c.buffs &&
+          !c.remote && // 온라인 상대가 갇혔는지는 상대 화면이 정해 상태로 알려 줌
+          !sim.isInvulnerable(c) &&
+          sim.applyStatus(c, coffinStatus(s, s.duration - s.shut, o.caster.id));
+    }
+    /* 갇힌 상대가 얼음에서 미끄러지거나 공중에서 떨어지면 관도 같이 움직임. 갇히지 않은 상대(닫힐 때 무적)는 따라가지 않음 */
+    const held = (c) => c.alive && !!c.buffs?.has(s.id),
+      m = o.caught.find(held);
+    if (m) {
+      const p = m.center();
+      ((o.x = p.x), (o.y = p.y));
+    }
+    for (; o.hits < s.count && t >= s.shut + (o.hits + 1) * s.tick; o.hits++)
+      for (const c of o.caught) {
+        const p = c.center();
+        c.alive && (held(c) || Math.abs(p.x - o.x) <= s.width / 2 + 30) && sim.damage(c, o.damage, { spellId: s.id, color: 0x9a5cff, point: p });
+      }
+  },
+  end(sim, o) {
+    o.active = !1;
+  },
+};
+class CoffinView {
+  constructor(scene, o) {
+    ((this.scene = scene), (this.o = o), (this.hits = 0), (this.stage = 0), (this.stabs = []));
+    this.g = scene.add.graphics().setDepth(_.fx + 2);
+    const cam = scene.cameras.main;
+    this.dark = scene.add.rectangle(cam.width / 2, cam.height / 2, cam.width * 2, cam.height * 2, 0x05000c).setAlpha(0).setScrollFactor(0).setDepth(_.player - 4);
+    this.bits = Array.from({ length: 26 }, (_, i) => ({
+      x: ((i % 5) / 4 - 0.5) * o.spell.width,
+      y: (Math.floor(i / 5) / 5 - 0.5) * o.spell.height,
+      vx: (Math.random() - 0.5) * 520,
+      vy: -120 - Math.random() * 320,
+      r: 12 + Math.random() * 20,
+      a: Math.random() * 6,
+    }));
+    SFX.coffin(`rise`);
+  }
+  /** 그리는 높이: 관 밑면이 땅에 묻히지 않게 */
+  y() {
+    return Math.min(this.o.y, GROUND_Y + 6 - this.o.spell.height / 2);
+  }
+  update(now) {
+    const o = this.o,
+      s = o.spell,
+      g = this.g,
+      t = (now - o.bornAt) / 1e3,
+      W = s.width,
+      H = s.height,
+      oy = this.y(),
+      foot = oy + H / 2;
+    g.clear();
+    if (!o.active) return this.shatter(now);
+    const in01 = Math.min(1, t / s.track),
+      shut = Math.min(1, Math.max(0, (t - s.track) / (s.shut - s.track)));
+    this.dark.setAlpha(0.55 * in01);
+    /* 바닥의 그림자 웅덩이 */
+    g.fillStyle(0x12001f, 0.8 * in01).fillEllipse(o.x, foot, W * 1.7 * in01, 30);
+    g.lineStyle(2, 0x8a3cff, 0.7 * in01).strokeEllipse(o.x, foot, W * (1.9 - 0.2 * Math.sin(now / 90)) * in01, 36);
+    if (t < s.shut) {
+      /* 검은 판이 바닥에서 솟아 둘러싸다가, 자리가 고정되면 한꺼번에 조여듦 */
+      const n = 7,
+        k = shut ** 3;
+      for (let i = 0; i < n; i++) {
+        const up = Math.min(1, Math.max(0, in01 * 1.6 - i * 0.09)),
+          u = i / (n - 1) - 0.5,
+          x = o.x + u * W * (1.9 - 1.04 * k),
+          w = (W / n) * (0.6 + 0.5 * k),
+          h = H * (1 - (1 - up) ** 3) * (0.8 + 0.2 * k + 0.08 * Math.sin(i * 2.4) * (1 - k));
+        g.fillStyle(0x07030d, 0.75 + 0.25 * k).fillRect(x - w / 2, foot - h, w, h);
+        g.lineStyle(1.5, 0x9a5cff, 0.8).strokeRect(x - w / 2, foot - h, w, h);
+      }
+      g.lineStyle(2, 0xc79bff, 0.9);
+      for (let i = 0; i < 3; i++) this.bolt(g, o.x + (Math.random() - 0.5) * W * 1.7, foot, H * in01);
+      return !0;
+    }
+    if (this.stage < 1) {
+      this.stage = 1;
+      SFX.coffin(`shut`);
+      this.scene.cameras.main.shake(180, 0.009);
+    }
+    this.box(g, o.x, oy, W, H, Math.max(0, 1 - (t - s.shut) / 0.25));
+    /* 찌르기: 맞은 횟수가 늘 때마다 창 하나가 관을 꿰뚫고 그대로 박혀 있음 */
+    for (; this.hits < o.hits; this.hits++) {
+      const a = (this.hits % 2 ? 0 : Math.PI) + (((this.hits * 5) % 9) / 9 - 0.44) * 1.5;
+      this.stabs.push({ a, at: now, dy: (((this.hits * 4) % 9) / 8 - 0.5) * H * 0.55 });
+      SFX.coffin(`stab`);
+      this.scene.cameras.main.shake(70, 0.004);
+    }
+    for (const b of this.stabs) {
+      const q = Math.min(1, (now - b.at) / 90),
+        fl = Math.max(0, 1 - (now - b.at) / 260),
+        cx = Math.cos(b.a),
+        sy = Math.sin(b.a),
+        far = 300 - 190 * q,
+        x0 = o.x + cx * (far + 120),
+        y0 = oy + b.dy + sy * (far + 120),
+        x1 = o.x + cx * (far - 60),
+        y1 = oy + b.dy + sy * (far - 60);
+      g.lineStyle(12, 0x07030d, 1).lineBetween(x0, y0, x1, y1);
+      g.lineStyle(2, 0xb27bff, 0.6 + 0.4 * fl).lineBetween(x0, y0, x1, y1);
+      if (fl > 0) {
+        g.lineStyle(10 * fl, 0xd9b8ff, fl).lineBetween(o.x + cx * 420, oy + b.dy + sy * 420, o.x - cx * 420, oy + b.dy - sy * 420);
+        g.fillStyle(0xffffff, fl * 0.9).fillCircle(x1, y1, 16 * fl);
+      }
+    }
+    return !0;
+  }
+  /** 앞면·옆면·윗면이 보이는 검은 관 */
+  box(g, x, y, W, H, flash) {
+    const l = x - W / 2,
+      t = y - H / 2,
+      d = 26,
+      P = (...a) => a.map(([x, y]) => ({ x, y }));
+    g.fillStyle(0x1b0d2c, 1).fillPoints(P([l + W, t], [l + W + d, t - d * 0.6], [l + W + d, t + H - d * 0.6], [l + W, t + H]), !0);
+    g.fillStyle(0x2a1542, 1).fillPoints(P([l, t], [l + d, t - d * 0.6], [l + W + d, t - d * 0.6], [l + W, t]), !0);
+    g.fillStyle(0x07030d, 1).fillRect(l, t, W, H);
+    g.lineStyle(2, 0x3c2160, 1).strokeRect(l + 14, t + 14, W - 28, H - 28).lineBetween(x, t + 14, x, t + H - 14);
+    for (let i = 1; i < 5; i++) g.lineBetween(l + 14, t + (H * i) / 5, l + W - 14, t + (H * i) / 5);
+    /* 맞을수록 금이 밝아짐 */
+    const c = this.hits / this.o.spell.count;
+    g.lineStyle(2, 0xb27bff, c);
+    for (let i = 0; i < this.hits; i++) {
+      const a = i * 2.4,
+        r = 30 + i * 7;
+      g.lineBetween(x + Math.cos(a) * 8, y + Math.sin(a) * 8, x + Math.cos(a + 0.3) * r, y + Math.sin(a + 0.3) * r);
+    }
+    g.lineStyle(3, 0x9a5cff, 0.95).strokeRect(l, t, W, H);
+    flash > 0 && g.fillStyle(0xe6d2ff, flash * 0.8).fillRect(l, t, W, H);
+  }
+  bolt(g, x, y, h) {
+    for (let i = 0, px = x; i < 5; i++) {
+      const nx = px + (Math.random() - 0.5) * 34;
+      g.lineBetween(px, y - (h * i) / 5, nx, y - (h * (i + 1)) / 5);
+      px = nx;
+    }
+  }
+  shatter(now) {
+    const o = this.o;
+    if (!this.endAt) {
+      this.endAt = now;
+      if (this.stage) (SFX.coffin(`break`), this.scene.cameras.main.shake(200, 0.008));
+    }
+    const q = (now - this.endAt) / 650;
+    if (q >= 1 || !this.stage) return (this.g.destroy(), this.dark.destroy(), !1);
+    this.dark.setAlpha(0.55 * (1 - q));
+    const e = q * 0.65;
+    for (const b of this.bits) {
+      const x = o.x + b.x + b.vx * e,
+        y = this.y() + b.y + b.vy * e + 900 * e * e,
+        pts = [0, 2.2, 4.1].map((k) => ({ x: x + Math.cos(b.a + k + q * 5) * b.r, y: y + Math.sin(b.a + k + q * 5) * b.r }));
+      this.g.fillStyle(0x0b0514, 1 - q).fillPoints(pts, !0);
+      this.g.lineStyle(1.5, 0x9a5cff, 1 - q).strokePoints(pts, !0);
+    }
+    this.g.lineStyle(6 * (1 - q), 0xd9b8ff, 1 - q).strokeCircle(o.x, this.y(), 40 + 260 * q);
+    return !0;
+  }
+}
+/** 입력한 흑관 키 수 (입력 중이 아니면 0). 온라인 상대는 상태 메시지로 받은 값 */
+const coffinKeys = (c) => {
+  if (c.remote) return c.alive ? (c.coffinKeys ?? 0) : 0;
+  const n = c.input?.buffer.length ?? 0;
+  return n >= 4 && L.blackCoffin.combo.startsWith(c.input.buffer.join(``)) ? n : 0;
+};
+SIMCORE.registerKind(`coffin`, {
+  required: [`width`, `height`, `track`, `shut`, `count`, `tick`, `duration`],
+  handler(sim, { caster, spell, damage }) {
+    const c = caster.center();
+    let target = null,
+      bd = Infinity;
+    for (const e of sim.enemiesOf(caster.team)) {
+      const p = e.center(),
+        d = Math.hypot(p.x - c.x, p.y - c.y);
+      e.alive && d < bd && ((bd = d), (target = e));
+    }
+    const p = target?.center() ?? { x: c.x + (caster.facing >= 0 ? 300 : -300), y: c.y };
+    sim.spawnWorldObject(`coffin`, {
+      active: !0,
+      team: caster.team,
+      caster,
+      spell,
+      damage,
+      target,
+      x: p.x,
+      y: p.y,
+      hits: 0,
+      caught: null,
+      bornAt: sim.now,
+      expiresAt: sim.now + spell.duration * 1e3,
+    });
+  },
+  view(sim, scene) {
+    sim.on(`coffin:start`, ({ coffin: o }) => scene.addEffect(new CoffinView(scene, o)));
+    /* 입력하는 동안: 10키마다 검은 판이 하나씩 시전자 둘레에 떠오름 (상대에게도 보이는 예고) */
+    let g = null;
+    scene.events.on(`update`, () => {
+      g?.clear();
+      for (const c of sim.combatants) {
+        const n = coffinKeys(c),
+          w = c.view;
+        if (n < 10 || !w) continue;
+        g ??= scene.add.graphics().setDepth(_.player - 1);
+        const a = redAlpha(c),
+          k = n / 90;
+        g.fillStyle(0x1a0830, 0.6 * a).fillEllipse(w.x, w.y, 90 + 110 * k, 16 + 10 * k);
+        g.lineStyle(2, 0x9a5cff, (0.4 + 0.5 * k) * a).strokeEllipse(w.x, w.y, 100 + 120 * k, 20 + 12 * k);
+        for (let i = 0; i < Math.floor(n / 10); i++) {
+          const q = (i / 9) * Math.PI * 2 + sim.now / 900,
+            z = 0.75 + 0.25 * Math.sin(q),
+            x = w.x + Math.cos(q) * 78,
+            y = w.y - 62 + Math.sin(q) * 16;
+          g.fillStyle(0x07030d, 0.92 * a).fillRect(x - 7 * z, y - 26 * z, 14 * z, 52 * z);
+          g.lineStyle(1.5, 0xb27bff, 0.9 * a).strokeRect(x - 7 * z, y - 26 * z, 14 * z, 52 * z);
+        }
+      }
+    });
+  },
+});
 /** 1111 십자가: 시전 자리에서 십자가 무리가 반짝이는 연출 (받은 64장 그림을 1.3초로) */
 function redScatter(scene, x, y) {
   if (!scene.textures.exists(`fifth-scatter`)) return;
@@ -11542,7 +11846,7 @@ function CodexUI() {
               rows
                 .map((e) =>
                   spellKnown(e)
-                    ? `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : keys(e.combo)}</span></button>`
+                    ? `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : e.combo.length > 20 ? `<kbd>${e.combo.length}키</kbd>` : keys(e.combo)}</span></button>`
                     : `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>???</span><span class="cx-keys"></span></button>`,
                 )
                 .join(``)
@@ -11570,7 +11874,7 @@ function CodexUI() {
       let st = STAT.filter(([k]) => typeof e[k] == `number`)
         .map(([k, l, u]) => `<div><span>${l}</span><b>${k === `duration` && e[k] >= 86400 ? `무한` : e[k] + u}</b></div>`)
         .join(``);
-      det.innerHTML = `<div class="cx-title"><h4>${e.name}</h4><span class="cx-sub">${F[e.category] ?? e.category} · ${e.codexCombos ? `` : (P(e) ? `고위 마법 · ` : ``) + RULE_ATTRS[e.attr].name}</span></div>${(e.codexCombos ?? (e.chant ? [...CHANT_SPELLS.map((s) => s.combo), e.combo] : [e.combo])).map((c) => `<div class="cx-combo${e.chant ? ` long` : ``}">${keys(c)}</div>`).join(``)}<div class="cx-stats">${st}</div><p class="cx-desc">${e.desc}</p>`;
+      det.innerHTML = `<div class="cx-title"><h4>${e.name}</h4><span class="cx-sub">${F[e.category] ?? e.category} · ${e.codexCombos ? `` : (P(e) ? `고위 마법 · ` : ``) + RULE_ATTRS[e.attr].name}</span></div>${(e.codexCombos ?? (e.chant ? [...CHANT_SPELLS.map((s) => s.combo), e.combo] : e.combo.match(/.{1,10}/g))).map((c) => `<div class="cx-combo${e.chant ? ` long` : e.combo.length > 20 ? ` long rows` : ``}">${keys(c)}</div>`).join(``)}<div class="cx-stats">${st}</div><p class="cx-desc">${e.desc}</p>`;
     },
     close = () => {
       panel.hidden = !0;
@@ -12747,7 +13051,7 @@ var Be = `
         let e = n.buffer[0] === `4` ? ` ` : ``;
         ((f =
           (UI.guide
-            ? `<div class="cands">${l.map((s) => `<span class="cand${P(s) ? ` strong` : ``}"><span class="combo">${[...s.combo].map((k, j) => s.chant && (j < Math.min(Math.max(0, len - 4), s.combo.length - 10) || j >= Math.max(10, len + 6)) ? `` : `<b${j < (s.chant || RED_SPELLS.includes(s) ? len : Math.min(len, 4)) ? ` class="on" style="--c:${R(KEYCOL[k] ?? 13623551)}"` : ``}>${RN[k] || k}</b>`).join(``)}</span><span class="cn">${s.name}</span></span>`).join(``)}</div>`
+            ? `<div class="cands">${l.map((s) => `<span class="cand${P(s) ? ` strong` : ``}"><span class="combo">${[...s.combo].map((k, j) => (s.chant || s.combo.length > 20) && (j < Math.min(Math.max(0, len - 4), s.combo.length - 10) || j >= Math.max(10, len + 6)) ? `` : `<b${j < (s.chant || s.combo.length > 20 || RED_SPELLS.includes(s) ? len : Math.min(len, 4)) ? ` class="on" style="--c:${R(KEYCOL[k] ?? 13623551)}"` : ``}>${RN[k] || k}</b>`).join(``)}</span><span class="cn">${s.name}${s.combo.length > 20 ? ` ${len}/${s.combo.length}` : ``}</span></span>`).join(``)}</div>`
             : ``) + e),
           (p = `active`));
       } else
@@ -13176,7 +13480,7 @@ window.Rune = {
 .guide-box.settings-panel h4{font-size:15px;margin:0 0 10px}.guide-box.settings-panel h4 small{font-size:12px}.guide-box.settings-panel button:not(.guide-x){font-size:13px;padding:7px 10px}.guide-box.settings-panel .st-grid{gap:8px}.guide-box.settings-panel .st-keys{gap:6px}.guide-box.settings-panel kbd{font-size:12px;min-width:48px;padding:2px 7px}.guide-box.settings-panel .st-msg{font-size:13px;min-height:20px}.guide-box.settings-panel .st-sep{margin:12px 0}.guide-box.settings-panel .st-grid button i{font-size:12px}
 .cx-body{grid-template-columns:1fr 1fr;gap:24px;display:grid}.cx-list{flex-direction:column;gap:6px;max-height:min(62vh,520px);padding-right:4px;display:flex;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#ffffff33 transparent}.cx-list>*{flex:none}.cx-gh{color:var(--muted);margin-top:10px;font-size:13px;font-weight:600}.cx-gh:first-child{margin-top:0}.cx-gh small{margin-left:8px;font-size:11.5px;font-weight:400}
 .codex-panel .cx-row{font:600 15px var(--font);color:var(--text);cursor:pointer;background:#ffffff12;border:1px solid #ffffff1f;border-radius:8px;padding:10px 12px;justify-content:space-between;align-items:center;gap:10px;text-align:left;display:flex;transition:background .1s,border-color .1s}.codex-panel .cx-row:hover{background:#ffffff29}.codex-panel .cx-row.on{background:#ffffff1f}.codex-panel .cx-keys{display:inline-flex;gap:2px;flex-shrink:0}.cx-row kbd{margin:0;font-size:11px;min-width:22px;padding:1px 4px;white-space:nowrap}
-.cx-detail{border-left:1px solid #ffffff1f;padding-left:24px;max-height:min(62vh,520px);overflow-y:auto}.cx-title{align-items:baseline;gap:10px;margin-bottom:12px;display:flex;flex-wrap:wrap}.cx-title h4{margin:0;font-size:20px}.cx-sub{color:var(--muted);font-size:13px}.cx-combo.long{display:flex;flex-wrap:wrap;gap:3px}.cx-combo.long kbd{margin:0;font-size:11px;min-width:22px;padding:2px 4px}.cx-combo{margin-bottom:14px}.cx-combo kbd{margin:0 4px 0 0;font-size:14px;min-width:30px;padding:3px 9px}.cx-stats{grid-template-columns:1fr 1fr;gap:8px 20px;font-size:14px;display:grid}.cx-stats div{justify-content:space-between;display:flex}.cx-stats span{color:var(--muted)}.cx-desc{margin:14px 0 0;font-size:14px;line-height:1.7}
+.cx-detail{border-left:1px solid #ffffff1f;padding-left:24px;max-height:min(62vh,520px);overflow-y:auto}.cx-title{align-items:baseline;gap:10px;margin-bottom:12px;display:flex;flex-wrap:wrap}.cx-title h4{margin:0;font-size:20px}.cx-sub{color:var(--muted);font-size:13px}.cx-combo.long{display:flex;flex-wrap:wrap;gap:3px}.cx-combo.long.rows{margin-bottom:4px}.cx-combo.long kbd{margin:0;font-size:11px;min-width:22px;padding:2px 4px}.cx-combo{margin-bottom:14px}.cx-combo kbd{margin:0 4px 0 0;font-size:14px;min-width:30px;padding:3px 9px}.cx-stats{grid-template-columns:1fr 1fr;gap:8px 20px;font-size:14px;display:grid}.cx-stats div{justify-content:space-between;display:flex}.cx-stats span{color:var(--muted)}.cx-desc{margin:14px 0 0;font-size:14px;line-height:1.7}
 @media (max-width:700px){.cx-body{grid-template-columns:1fr}.cx-detail{border-left:0;padding-left:0;border-top:1px solid #ffffff1f;padding-top:14px}}
 .settings-panel h4{margin:0 0 8px;font-size:13px}.settings-panel h4 small{color:var(--muted);margin-left:6px;font-size:10.5px;font-weight:400}.settings-panel button{font:600 12px var(--font);color:var(--text);cursor:pointer;background:#ffffff12;border:1px solid #ffffff1f;border-radius:8px;padding:7px 9px;transition:background .1s,border-color .1s}.settings-panel button:hover{background:#ffffff29}.st-grid{grid-template-columns:1fr 1fr;gap:6px;display:grid}.st-grid button{justify-content:space-between;align-items:center;display:flex}.st-grid button i{color:var(--muted);font-size:10.5px;font-style:normal}.st-grid button.on{background:#ffffff1f}.st-grid button.on i{color:#9be7b4}.st-sep{height:1px;background:#ffffff1f;margin:12px 0}.st-keys{grid-template-columns:1fr 1fr;gap:6px;display:grid}.st-grid.one{grid-template-columns:1fr}.st-keys button{justify-content:space-between;align-items:center;display:flex}.st-keys kbd{min-width:44px;text-align:center}.st-keys button.wait{border-color:#ffd070;background:#ffd07022}.st-keys button.wait kbd{color:#ffd070}.st-msg{min-height:16px;color:#ffd070;margin:8px 0 4px;font-size:11px}.st-reset{width:100%;text-align:center;color:var(--muted)!important}.buffs{flex-wrap:wrap;justify-content:center;gap:6px;min-height:0;display:flex}.buff{background:var(--panel);border:1px solid var(--c);box-shadow:0 0 10px color-mix(in srgb, var(--c) 40%, transparent);border-radius:8px;align-items:baseline;gap:8px;padding:4px 10px 6px;font-size:12px;font-weight:600;display:flex;position:relative;overflow:hidden}.buff .bt{color:var(--gold);font-variant-numeric:tabular-nums}.buff .bd{color:var(--muted);font-size:11px;font-weight:400}.buff i{background:var(--c);height:3px;position:absolute;bottom:0;left:0}.log{flex-direction:column;align-items:center;gap:3px;width:100%;display:flex}.log .line{white-space:nowrap;text-overflow:ellipsis;background:#06081aa8;border:1px solid #ffffff1a;border-radius:999px;max-width:100%;padding:3px 12px;font-size:12.5px;animation:7s forwards logfade;overflow:hidden}.log .line.cast{color:var(--gold);border-color:#ffd47966}.log .line.hit{color:#ffc7a0}.log .line.bad{color:var(--red)}.log .line.good{color:#8fe8b0}.log .line.info{color:var(--teal)}@keyframes logfade{0%,75%{opacity:1}to{opacity:0}}.hud-bottom{flex-direction:column;align-items:center;gap:8px;display:flex;position:absolute;bottom:16px;right:20px;width:400px}.input-name{width:100%;text-align:center}.input-name .cands{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-bottom:2px}.input-name{min-height:28px;font:700 18px var(--font);text-shadow:0 2px 6px #000}.input-name small{color:var(--muted);margin-left:4px;font-size:11px;font-weight:500}.input-name.idle{color:var(--muted);font-size:14px;font-weight:500}.input-name.active{color:#fff}.input-name.err{color:var(--red)}.input-name.ok{color:var(--gold)}.input-name.cancel{color:#b7a9ff}.slots{gap:10px;display:flex}.slots-frame{position:relative;width:400px;aspect-ratio:800/257;--kframe:url(assets/img/0d8bf43abfa7.png);display:grid;place-items:center;--frame:url(assets/img/72bc1465a4e1.png)}.slots-frame::before{content:"";position:absolute;left:11%;right:10.5%;top:14%;bottom:16.5%;background:#060a1f99;border-radius:4px}.slots-frame::after{content:"";position:absolute;inset:0;background:var(--kframe) center/100% 100% no-repeat;pointer-events:none}.slots{position:relative;z-index:1}.slot.tile{position:relative;--keys:url(assets/img/4bd10c3b4a85.png)}.slot.fill.tile{background:none!important;border:0!important;box-shadow:none!important;color:transparent!important;filter:drop-shadow(0 0 7px var(--c))}.slot.tile::before{content:"";position:absolute;inset:0;background:var(--keys) 0 0/400% 100% no-repeat;image-rendering:pixelated}.slot.tk-1::before{background-position:0 0}.slot.tk-2::before{background-position:33.3333% 0}.slot.tk-3::before{background-position:66.6667% 0}.slot.tk-4::before{background-position:100% 0}.slot.tile.success{filter:brightness(1.3) drop-shadow(0 0 14px var(--c))}.slot.tile.timeout{filter:grayscale(1) brightness(.6)}.slot.tile.error{filter:saturate(.35) brightness(.8) drop-shadow(0 0 8px #ff6a7acc)}.slot.tile.cancel{filter:grayscale(.6) brightness(.85) drop-shadow(0 0 8px #9a8cff)}.slot.tile.fail{filter:saturate(.5) brightness(.85) drop-shadow(0 0 8px var(--red))}.slot{--c:#cfe0ff;width:62px;height:62px;font:800 24px var(--font);color:#0000;background:#080c209e;border:2px dashed #b4c8ff4d;border-radius:12px;place-items:center;transition:transform 80ms,background .1s,border-color .1s;display:grid}.slot.next{border-color:#ffffff8c;animation:.9s infinite alternate pulse}.slot.fill{color:#0a0820;background:var(--c);box-shadow:0 0 18px var(--c);border:2px solid #fff;animation:.14s ease-out pop}.slot.fill.timeout{box-shadow:none;color:#cde;background:#556;border-color:#889}.slot.fill.error{box-shadow:none;color:#fff;background:#ff6a7a73;border-color:#ff6a7acc}.slot.fill.success{background:linear-gradient(160deg, #fff6c8, var(--c));box-shadow:0 0 30px var(--c);border-color:#fff;animation:.5s ease-out success}.slot.fill.cancel{box-shadow:none;color:#e8e4ff;background:#6a5acd8c;border-color:#9a8cff;animation:.3s shake}.slot.fill.fail{border-color:var(--red);color:#fff;box-shadow:none;background:#ff6a7a59}.slot.error-slot{color:#fff;background:var(--red);box-shadow:0 0 20px var(--red);border:2px solid #fff;animation:.3s shake}@keyframes pulse{to{border-color:#ffffff26}}@keyframes pop{0%{transform:scale(.8)}to{transform:scale(1)}}@keyframes success{0%{transform:scale(1)}35%{transform:scale(1.18)}to{transform:scale(1)}}@keyframes shake{20%{transform:translate(-6px)}40%{transform:translate(6px)}60%{transform:translate(-4px)}80%{transform:translate(4px)}}.timer{opacity:.25;background:#ffffff14;border-radius:4px;width:325px;height:5px;transition:opacity .1s;overflow:hidden}.timer.on{opacity:1}.timer.lock i{background:var(--red)}.timer i{background:#6ed0ff;transition:background .15s;height:100%;display:block}.timer.low i{background:var(--red)}.keys{color:var(--muted);text-shadow:0 1px 3px #000;flex-wrap:wrap;justify-content:center;gap:14px;max-width:780px;font-size:11px;display:flex}
 
