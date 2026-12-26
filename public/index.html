@@ -616,7 +616,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     attr: `2`,
     secret: true,
     chant: 4, // 영창의 마지막 구절. 앞 세 구절은 CHANT_SPELLS
-    combo: `1234123314`,
+    combo: `1231123314`,
     manaCost: 100,
     cooldown: 120,
     scene: 16.8, // 변신 연출 길이(초) = 참고 영상 길이
@@ -5321,11 +5321,14 @@ const SIMCORE = (() => {
     /** 지금 입력할 수 있는 마법: 변신 상태가 params.spells 를 주면 그 목록만 (제5법 적발) */
     get spells() {
       const b = this.owner?.buffs,
-        next = b && CHANT_SPELLS.find((s) => !b.has(s.id)); // 다음에 욀 제5법 구절
-      return (
-        b?.withTag("fifthform")[0]?.params.spells.filter((s) => !s.needs || b.has(s.needs)) ??
-        (next ? this._spells.map((s) => (s.kind === "fifth" ? next : s)) : this._spells)
-      );
+        fifthForm = b?.withTag("fifthform")[0];
+      if (fifthForm) return fifthForm.params.spells.filter((s) => !s.needs || b.has(s.needs));
+      const next = b && CHANT_SPELLS.find((s) => !b.has(s.id)); // 다음에 욀 제5법 구절
+      /* 영창 중(구절을 하나라도 마쳤고 제5법이 아직 발동 전)에는 다음 구절(또는 마지막의 제5법)만 입력됨.
+       * 구절과 구절 사이에도 다른 마법은 입력되지 않음 */
+      if (b && CHANT_SPELLS.some((s) => b.has(s.id)))
+        return this._spells.filter((s) => s.kind === "fifth").map((s) => next ?? s);
+      return next ? this._spells.map((s) => (s.kind === "fifth" ? next : s)) : this._spells;
     }
     set spells(v) {
       this._spells = v;
@@ -7140,6 +7143,7 @@ const SIMCORE = (() => {
     },
     chantFail(c) {
       c.input.reset();
+      CHANT_SPELLS.forEach((s) => c.buffs.remove(s.id));
       const v = { caster: c, action: "chantFail", dir: c.facing >= 0 ? 1 : -1, fxOnly: true };
       this.emit("act:remote", v);
       this.emit("act", v);
