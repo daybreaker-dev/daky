@@ -616,7 +616,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     attr: `2`,
     secret: true,
     chant: 4, // 영창의 마지막 구절. 앞 세 구절은 CHANT_SPELLS
-    combo: `1231123314`,
+    combo: `1231123312`,
     manaCost: 100,
     cooldown: 120,
     scene: 16.8, // 변신 연출 길이(초) = 참고 영상 길이
@@ -657,7 +657,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
   })()),
   (L = Object.fromEntries(I.map((e) => [e.id, e]))));
 /* 제5법 영창의 앞 세 구절. 하나를 마쳐야 다음 구절이 입력됨 (마지막 구절은 fifthMagic). 마나는 마지막에만 씀 */
-const CHANT_SPELLS = [`432133441134`, `123431333442411134`, `34144421`].map((combo, i) => ({
+const CHANT_SPELLS = [`432133211133`, `123231333212211133`, `32113121`].map((combo, i) => ({
   id: `fifthChant${i + 1}`,
   name: `제5법 영창 ${i + 1}/4`,
   category: `buff`,
