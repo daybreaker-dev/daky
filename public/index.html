@@ -9051,19 +9051,16 @@ SIMCORE.WORLD_KINDS.redCross = {
 };
 /* 화염 방사 판정: 지팡이 끝(빛 나는 곳)에서 바라보는 쪽으로 뻗는 좁은 부채꼴. 시전자를 따라다니며 방향도 매 틱 갱신 */
 function flameHits(o, rect) {
-  const c = { x: o.x, y: o.y },
-    pts = [
-      [rect.x + rect.w / 2, rect.y + rect.h / 2],
-      [rect.x, rect.y],
-      [rect.x + rect.w, rect.y],
-      [rect.x, rect.y + rect.h],
-      [rect.x + rect.w, rect.y + rect.h],
-    ];
-  return pts.some(([x, y]) => {
-    const dx = (x - c.x) * o.dir,
-      dy = y - c.y;
-    return Math.hypot(dx, dy) <= o.range && Math.abs(Math.atan2(dy, dx)) <= o.half;
-  });
+  /* 부채꼴과 상대 몸(사각형)이 겹치는지: 시전 지점이 몸 안이거나, 불길 안의 여러 광선 위 점이 몸 안에 있으면 맞음.
+   * 꼭짓점만 보면 지팡이 끝 근처의 좁은 부분에서 놓치므로 광선을 따라 촘촘히 확인 */
+  const inside = (x, y) => x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+  if (inside(o.x, o.y)) return true;
+  for (let k = -2; k <= 2; k++) {
+    const ang = (k / 2) * o.half;
+    for (let r = 3; r <= o.range; r += 3)
+      if (inside(o.x + Math.cos(ang) * r * o.dir, o.y + Math.sin(ang) * r)) return true;
+  }
+  return false;
 }
 /* 늪지대 판정: 바닥 판정은 꽃밭과 같음 (발이 바닥 높이에 있고 가로로 겹칠 때만). 닿은 동안 둔화를 짧게 갱신하고 초당 피해 */
 SIMCORE.WORLD_KINDS.swamp = {
