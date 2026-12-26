@@ -27,12 +27,20 @@ const server = http.createServer((req, res) => {
   const rel = url === '/' ? 'index.html' : url.replace(/^\/+/, '');
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
     // assets/ 아래 파일명은 내용 해시라서 내용이 바뀌면 이름도 바뀜 → 오래 캐시해도 안전
     const cache = rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
-    res.end(data);
+    // ETag: 파일 크기+수정 시각. 바뀌지 않았으면 본문 없이 304 → index.html(1.6MB)을 다시 받지 않음
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    const headers = { 'Cache-Control': cache, ETag: etag };
+    const inm = String(req.headers['if-none-match'] || '').split(',').map(s => s.trim());
+    if (inm.includes(etag) || inm.includes('*')) { res.writeHead(304, headers); return res.end(); }
+    fs.readFile(file, (err2, data) => {
+      if (err2) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
+      res.writeHead(200, { ...headers, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+      res.end(data);
+    });
   });
 });
 
