@@ -3001,6 +3001,23 @@ const SFX_VOLUME = 0.5,
     };
   })();
 SFX.preload();
+/* 글꼴·아이콘 미리 로드: 패널을 처음 열 때 글자가 늦게 바뀌거나 잘못 보이는 현상 방지.
+ * 폰트는 처음 쓰일 때 로드되므로, 페이지가 뜨자마자 필요한 글자 범위를 모두 불러 둠 */
+(() => {
+  const FALLBACK_CHARS = `견렘십갈펼늪귀콤넓펙곡둥낙곁씩튀끄섬띠악칠춘흰빙랐섞웠횟댓슬쩍축늬끈찌앉뿜례쌍옵쏩릎꿇란푸앗밝욀롭꺾될놓죽흑퉁겟팅락봄킬씬깝꿉졸뀝맨탭퍽폴덕킹꾼쯤랑씨짙닌펀쿵욈군푼핏국룩튄흘술팔쏜뽑홍랏쭉겉빔흙웅액깔뤄극딜봐깎슨썼겐뺏눕곽뜬`;
+  const preloadUi = () => {
+    try {
+      document.fonts.load(`16px GalmuriDot`, `가`);
+      document.fonts.load(`bold 16px GalmuriDot`, `가`);
+      document.fonts.load(`16px GalmuriFallback`, FALLBACK_CHARS);
+      document.fonts.load(`bold 16px GalmuriFallback`, FALLBACK_CHARS);
+      document.fonts.load(`16px GalmuriSymbol`, `✕✦∞`);
+    } catch {}
+    document.querySelectorAll(`img`).forEach((im) => im.decode?.().catch(() => {}));
+  };
+  if (document.readyState === `complete`) preloadUi();
+  else window.addEventListener(`load`, preloadUi, { once: true });
+})();
 /* ───── 배경음(BGM) ─────
  * 화면마다 곡을 바꿔 루프로 튼다. 시작 화면 → 시작화면 곡, 훈련장 → 훈련장 곡, 싱글·멀티 대전 → 전투 곡.
  * 음원은 index.html 옆 audio/ 폴더에 따로 둔다 (base64 인라인 X → 페이지 용량이 커지지 않음).
