@@ -484,7 +484,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     cooldown: 12,
     damage: 60,
     range: 900,
-    width: 120,
+    width: 90, // 판정 폭 (이전 120 의 3/4)
     windup: 1,
     duration: 0.45,
     color: 16770666,
@@ -2285,6 +2285,12 @@ function SettingsUI(e) {
   let btn = document.querySelector(`.menu-btn[data-menu="keys"]`),
     hud = document.getElementById(`hud`);
   if (!btn || !hud) return;
+  if (!document.getElementById(`st-tab-css`)) {
+    const css = document.createElement(`style`);
+    css.id = `st-tab-css`;
+    css.textContent = `.settings-panel .st-tabs{display:flex;gap:6px;margin:6px 0 12px}.settings-panel .st-tabs button{flex:1}.settings-panel .st-vol{display:flex;flex-direction:column;gap:6px;margin:10px 0}.settings-panel .st-vol label{display:flex;justify-content:space-between;font-size:13px}.settings-panel .st-vol input{width:100%;accent-color:#7ffcf0}`;
+    document.head.appendChild(css);
+  }
   let tm = TESTMODE,
     KN = {
       s1: `마법 키 I · 자연/대지`,
@@ -2320,7 +2326,8 @@ function SettingsUI(e) {
     ],
     KEY = `runeduel.keymap`,
     waiting = null,
-    msg = ``;
+    msg = ``,
+    tab = `guide`;
   try {
     let d = JSON.parse(localStorage.getItem(KEY) || `null`);
     (d &&
@@ -2351,7 +2358,7 @@ function SettingsUI(e) {
   panel.className = `guide set-modal`;
   panel.hidden = !0;
   document.body.appendChild(panel);
-  panel.addEventListener(`mousedown`, (t) => t.preventDefault());
+  panel.addEventListener(`mousedown`, (t) => t.target.tagName === `INPUT` || t.preventDefault());
   let save = () => {
       try {
         localStorage.setItem(KEY, JSON.stringify(KM));
@@ -2381,32 +2388,32 @@ function SettingsUI(e) {
         render());
     },
     render = () => {
-      panel.innerHTML = `<section class="panel guide-box settings-panel"><div class="guide-top"><h3>설정</h3><button class="guide-x" data-close="1" tabindex="-1" aria-label="닫기">✕</button></div><h4>화면 표시</h4><div class="st-grid one"><button data-ui="guide" class="${UI.guide ? `on` : ``}">입력 가능한 마법 가이드<i>${UI.guide ? `ON` : `OFF`}</i></button></div><div class="st-sep"></div><h4>테스트 모드</h4><div class="st-grid">${TG.map(([k, n]) => `<button data-tg="${k}" class="${tm[k] ? `on` : ``}">${n}<i>${tm[k] ? `ON` : `OFF`}</i></button>`).join(``)}</div><div class="st-sep"></div><h4>조작 키 변경 </h4><div class="st-keys">${Object.keys(
-        KN,
-      )
-        .map(
-          (k) =>
-            `<button data-act="${k}" class="${waiting === k ? `wait` : ``}"><span>${KN[k]}</span><kbd>${waiting === k ? `키를 누르세요…` : lab(KM[k])}</kbd></button>`,
-        )
-        .join(
-          ``,
-        )}</div><div class="st-msg">${msg}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button><h4>기록</h4><div class="st-grid one"><button data-ui="stats">집계 ${UI.stats ? `켜짐` : `꺼짐`}</button><button data-stat="view">기록 보기</button><button data-stat="clear">기록 지우기</button></div><h4>마법 발견</h4><div class="st-grid one"><button data-disc="reset">마법 발견 기록 초기화</button></div></section>`;
-      let sp = panel.querySelector(`.settings-panel`);
-      if (sp) {
-        let kids = [...sp.children],
-          h4 = (t) => kids.findIndex((x) => x.tagName === `H4` && x.textContent.startsWith(t));
-        let iD = h4(`화면`),
-          iT = h4(`테스트`),
-          iK = h4(`조작`);
-        let disp = kids.slice(iD, iT),
-          test = kids.slice(iT, iK),
-          keys = kids.slice(iK);
-        let drop =
+      const tabs = [
+          [`guide`, `마법 가이드`],
+          [`keys`, `조작 키`],
+          [`stats`, `기록`],
+          [`sound`, `음향`],
+        ],
+        vol = (k, n) =>
+          `<div class="st-vol"><label>${n} <i>${AUDIO[k]}%</i></label><input type="range" min="0" max="100" step="5" value="${AUDIO[k]}" data-vol="${k}"></div>`,
+        test =
           panel.dataset.src === `start`
-            ? test
-            : [...disp, ...keys, ...test.filter((x) => x.classList.contains(`st-sep`))];
-        drop.forEach((el) => el.remove());
-      }
+            ? ``
+            : `<h4>테스트 모드</h4><div class="st-grid">${TG.map(([k, n]) => `<button data-tg="${k}" class="${tm[k] ? `on` : ``}">${n}<i>${tm[k] ? `ON` : `OFF`}</i></button>`).join(``)}</div>`,
+        bodies = {
+          guide: `<h4>화면 표시</h4><div class="st-grid one"><button data-ui="guide" class="${UI.guide ? `on` : ``}">입력 가능한 마법 가이드<i>${UI.guide ? `ON` : `OFF`}</i></button></div>`,
+          keys: `<h4>조작 키 변경</h4><div class="st-keys">${Object.keys(KN)
+            .map(
+              (k) =>
+                `<button data-act="${k}" class="${waiting === k ? `wait` : ``}"><span>${KN[k]}</span><kbd>${waiting === k ? `키를 누르세요…` : lab(KM[k])}</kbd></button>`,
+            )
+            .join(``)}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button>${test}`,
+          stats: `<h4>기록</h4><div class="st-grid one"><button data-ui="stats">집계 ${UI.stats ? `켜짐` : `꺼짐`}</button><button data-stat="view">기록 보기</button><button data-stat="clear">기록 지우기</button></div><h4>마법 발견</h4><div class="st-grid one"><button data-disc="reset">마법 발견 기록 초기화</button></div>`,
+          sound: `<h4>음향</h4>${vol(`bgm`, `배경음`)}${vol(`sfx`, `효과음`)}`,
+        };
+      panel.innerHTML = `<section class="panel guide-box settings-panel"><div class="guide-top"><h3>설정</h3><button class="guide-x" data-close="1" tabindex="-1" aria-label="닫기">✕</button></div><div class="st-tabs">${tabs
+        .map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? `on` : ``}">${n}</button>`)
+        .join(``)}</div><div class="st-body">${bodies[tab]}<div class="st-msg">${msg}</div></div></section>`;
     };
   panel.addEventListener(`click`, (t) => {
     let b = t.target.closest(`button`);
@@ -2415,7 +2422,11 @@ function SettingsUI(e) {
       (stop(), (msg = ``), (panel.hidden = !0));
       return;
     }
-    if (b.dataset.ui) {
+    if (b.dataset.tab) {
+      tab = b.dataset.tab;
+      msg = ``;
+      render();
+    } else if (b.dataset.ui) {
       UI[b.dataset.ui] = !UI[b.dataset.ui];
       try {
         localStorage.setItem(UI_KEY, JSON.stringify(UI));
@@ -2455,6 +2466,15 @@ function SettingsUI(e) {
         (msg = `기본 키로 되돌렸습니다`),
         render());
     }
+  });
+  panel.addEventListener(`input`, (t) => {
+    const v = t.target.dataset.vol;
+    if (!v) return;
+    AUDIO[v] = +t.target.value;
+    saveAudio();
+    (v === `bgm` ? BGM : SFX).setLevel(AUDIO[v] / 100);
+    const i = t.target.parentElement.querySelector(`i`);
+    if (i) i.textContent = `${AUDIO[v]}%`;
   });
   btn.addEventListener(`click`, () => {
     if (panel.hidden) panel.dataset.src = window.Rune?.settingsMode || `train`;
@@ -2587,6 +2607,17 @@ const NOFX = new Proxy(
  * 실패음: 입력 실패(오타·시간초과)=낮게 떨어지는 '삑' / 입력 불가 중 키 입력=둔탁한 '툭' / 마법 취소=바람 빠지는 '휘익' / 마나·쿨타임 부족=짧은 '뚜-뚝' 두 번
  * 볼륨은 아래 SFX_VOLUME (0~1) 한 곳에서 조절 */
 /* IV 첫 입력음: 직접 고른 음원(universfield · spell-casting, 2.5초 mp3)을 파일로 따로 두고 미리 불러옴. 아직 못 불러왔을 땐 아래 합성음이 대신 남 */
+/* 음향 설정 (설정 창 '음향' 탭, 브라우저에 저장): 배경음·효과음 각각 0~100 */
+const AUDIO_KEY = `runeduel.audio`,
+  AUDIO = { bgm: 100, sfx: 100 };
+try {
+  Object.assign(AUDIO, JSON.parse(localStorage.getItem(AUDIO_KEY) || `null`) || {});
+} catch {}
+const saveAudio = () => {
+  try {
+    localStorage.setItem(AUDIO_KEY, JSON.stringify(AUDIO));
+  } catch {}
+};
 const SFX_IV_DATA = `assets/audio/bf80bf4cea90.mp3`;
 const SFX_VOLUME = 0.5,
   SFX = (() => {
@@ -2608,7 +2639,7 @@ const SFX_VOLUME = 0.5,
           if (!AC) return null;
           ctx = new AC();
           master = ctx.createGain();
-          master.gain.value = SFX_VOLUME;
+          master.gain.value = SFX_VOLUME * AUDIO.sfx / 100;
           let comp = ctx.createDynamicsCompressor();
           master.connect(comp);
           comp.connect(ctx.destination);
@@ -2679,6 +2710,10 @@ const SFX_VOLUME = 0.5,
     return {
       preload() {
         loadIV();
+      },
+      /* 효과음 음량 (0~1). 설정 슬라이더에서 바로 반영 */
+      setLevel(v) {
+        if (master) master.gain.value = SFX_VOLUME * v;
       },
       key(k) {
         let c = ready();
@@ -2924,7 +2959,10 @@ const BGM_TRACKS = {
   fifth: `audio/bgm_fifth.mp3`, // 제5법 적발 상태. 첫 박이 섬광(FIFTH_RED)에 맞게 잘려 있음
 };
 const BGM = (() => {
-  const VOL = 0.35;
+  const VOL = 0.35 * 0.7; // 배경음 기본 음량 (이전 0.35 의 70%)
+  let level = AUDIO.bgm / 100, // 설정 창 '배경음' 슬라이더 (0~1)
+    k = 1; // 연출 중 덕킹 (1 = 원래대로)
+  const vol = () => VOL * level * k;
   const els = {};
   const DELAY_MS = 1000;
   let want = `start`,
@@ -2937,7 +2975,7 @@ const BGM = (() => {
       const a = new Audio(BGM_TRACKS[name]);
       a.loop = true;
       a.preload = `auto`;
-      a.volume = VOL;
+      a.volume = vol();
       els[name] = a;
     }
     return els[name];
@@ -2974,7 +3012,10 @@ const BGM = (() => {
   window.addEventListener(`pointerdown`, unlock, true);
   window.addEventListener(`keydown`, unlock, true);
   /* 음량을 잠시 줄임 (1 = 원래대로) */
-  const duck = (k) => Object.values(els).forEach((a) => (a.volume = VOL * k));
+  const duck = (x) => {
+    k = x;
+    Object.values(els).forEach((a) => (a.volume = vol()));
+  };
   const fifthOn = (who) => {
     red.add(who);
     if (red.size > 1 || !unlocked) return;
@@ -2982,7 +3023,7 @@ const BGM = (() => {
     want && el(want).pause();
     const a = el(`fifth`);
     a.currentTime = 0;
-    a.volume = VOL;
+    a.volume = vol();
     a.play().catch(() => {});
   };
   /* 0.6초쯤 줄이며 끄고 원래 곡을 이어서 재생 */
@@ -2998,7 +3039,18 @@ const BGM = (() => {
     }, 60);
     play();
   };
-  return { set, duck, fifthOn, fifthOff, load: el };
+  return {
+    set,
+    duck,
+    fifthOn,
+    fifthOff,
+    load: el,
+    /* 배경음 음량 (0~1). 설정 슬라이더에서 바로 반영 */
+    setLevel(v) {
+      level = v;
+      Object.values(els).forEach((a) => (a.volume = vol()));
+    },
+  };
 })();
 /* 소환물 화면 객체: 코어의 entity 를 단순한 도형으로 표시 (전용 그림이 생기면 이 클래스에서 스프라이트로 교체) */
 class EntityView {
@@ -9279,11 +9331,13 @@ SIMCORE.registerKind(`redBeam`, {
     sim.on(`redbeam:start`, ({ redBeam: o }) => scene.addEffect(new RedBeamView(scene, o)));
   },
 });
-/* 늪지대 연출: 바닥에 깔린 진흙 타원과 물결 고리 (그림 없이 그림판으로 그림) */
+/* 늪지대 연출: 갈색 진흙 웅덩이. 가장자리가 끈적하게 출렁이고, 기포가 올라와 터짐 (그림판으로 그림) */
 class SwampView {
   constructor(scene, o) {
     ((this.scene = scene), (this.o = o), (this.alive = !0));
     this.g = scene.add.graphics().setDepth(_.projectile - 2);
+    this.bubbles = [];
+    this.nextBubble = 0;
   }
   update() {
     const o = this.o;
@@ -9293,16 +9347,46 @@ class SwampView {
       return !1;
     }
     const t = this.scene.time.now / 1000,
-      g = this.g;
+      g = this.g,
+      cy = o.fy - 4,
+      rx = o.width / 2;
+    // 가장자리를 여러 점으로 그려 끈적하게 흔들리는 덩어리 모양을 냄
+    const blob = (k, ry, phase, amp, scale) => {
+      const pts = [];
+      for (let i = 0; i <= 40; i++) {
+        const a = (i / 40) * Math.PI * 2,
+          wob =
+            1 +
+            amp * Math.sin(a * 3 + t * 1.4 + phase) +
+            amp * 0.6 * Math.sin(a * 5 - t * 0.9 + phase * 2);
+        pts.push({ x: o.cx + Math.cos(a) * rx * scale * wob, y: cy + Math.sin(a) * ry * wob });
+      }
+      return pts;
+    };
     g.clear();
-    g.fillStyle(0x2f4a1a, 0.6);
-    g.fillEllipse(o.cx, o.fy - 4, o.width, 24);
-    g.fillStyle(0x55792b, 0.65);
-    g.fillEllipse(o.cx, o.fy - 5, o.width * 0.8, 14);
+    g.fillStyle(0x2a1a0c, 0.8);
+    g.fillPoints(blob(0, 13, 0, 0.06, 1), true);
+    g.fillStyle(0x553816, 0.9);
+    g.fillPoints(blob(1, 10, 1.3, 0.09, 0.93), true);
+    g.fillStyle(0x7a5530, 0.75);
+    g.fillPoints(blob(2, 6, 2.1, 0.14, 0.6), true);
+    // 끈적한 점액 줄무늬
+    g.lineStyle(2, 0xb08656, 0.4);
     for (let i = 0; i < 3; i++) {
-      const p = (t * 0.5 + i / 3) % 1;
-      g.lineStyle(2, 0xb9e27a, 0.6 * (1 - p));
-      g.strokeEllipse(o.cx, o.fy - 4, o.width * 0.9 * p, 22 * p);
+      const x = o.cx + rx * (-0.5 + i * 0.5) + Math.sin(t * 1.2 + i) * 6;
+      g.lineBetween(x - 10, cy + 1, x + 10, cy + 1 + Math.sin(t * 2 + i) * 1.5);
+    }
+    // 기포: 가끔 올라와 커지다 터짐
+    if (t >= this.nextBubble) {
+      this.bubbles.push({ x: o.cx + (Math.random() - 0.5) * o.width * 0.8, born: t, life: 0.9 + Math.random() * 0.5 });
+      this.nextBubble = t + 0.35 + Math.random() * 0.5;
+    }
+    this.bubbles = this.bubbles.filter((b) => t - b.born < b.life);
+    for (const b of this.bubbles) {
+      const p = (t - b.born) / b.life,
+        r = 1.5 + p * 2.5;
+      g.lineStyle(1.5, 0xd9b27a, 0.7 * (1 - p));
+      g.strokeCircle(b.x, cy - 3 - p * 9, r);
     }
     return !0;
   }
@@ -9338,7 +9422,7 @@ SIMCORE.registerKind(`swamp`, {
 });
 /* 빙하 지대: 얼음 위에서는 지상 가속·제동이 줄어 미끄러짐 (ICE_ACCEL_MUL / ICE_DECEL_MUL). 판정 방식은 늪지대와 같고 둔화 대신 미끄럼 */
 const ICE_ACCEL_MUL = 0.15,
-  ICE_DECEL_MUL = 0.08;
+  ICE_DECEL_MUL = 0.02;
 SIMCORE.WORLD_KINDS.ice = {
   list: `ices`,
   startEvent: `ice:start`,
