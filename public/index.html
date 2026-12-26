@@ -236,18 +236,37 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `정면에 장벽을 세워 적의 발사체를 되돌려 보냅니다.`,
   },
   {
-    id: `instantGuard`,
-    name: `순간 보호막`,
+    id: `jonya`,
+    name: `존야의 모래시계`,
     category: `defense`,
     kind: `guard`,
     attr: `1`,
-    combo: `1212`,
+    combo: `1211`,
     manaCost: 40,
-    cooldown: 12,
+    cooldown: 14,
     duration: 1.5,
     color: 16770442,
     aura: `aegis`,
     desc: `짧은 시간 동안 모든 피해를 무효화(무적)합니다.`,
+  },
+  {
+    id: `swamp`,
+    name: `늪지대`,
+    category: `attack`,
+    kind: `swamp`,
+    secret: true, // 새 마법은 발견해야 도감·가이드에 나타남
+    attr: `1`,
+    combo: `1212`,
+    manaCost: 25,
+    cooldown: 12,
+    duration: 8,
+    width: 700, // 늪 가로 길이(px). 발판(200px)의 3.5배
+    slowMult: 0.7, // 둔화 30% → 이동 속도 배율 0.7
+    damage: 2, // 초당 피해
+    tick: 0.1,
+    color: 0x55792b,
+    ai: { skip: true },
+    desc: `가장 가까운 상대 발밑 바닥에 늪을 만듭니다. 화면 안에 상대가 없으면 바라보는 쪽 화면 끝에 생깁니다. 늪에 닿은 적은 둔화(30%)에 걸리고 초당 2의 피해를 받습니다.`,
   },
   {
     id: `haste`,
@@ -380,6 +399,25 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     areaMul: 1.5,
     color: 16773280,
     desc: `상대를 쫓아가는 빛을 소환합니다. 꼬리를 남기며 가장 가까운 상대를 추적하고, 상대에게 닿거나 시간이 지나면 폭발합니다. 폭발 범위 안의 상대는 피해 없이 3초간 실명합니다. 실명 중에는 시야가 좁아집니다.`,
+  },
+  {
+    id: `flameBreath`,
+    name: `화염 방사`,
+    category: `attack`,
+    kind: `flame`,
+    secret: true,
+    attr: `3`,
+    combo: `3213`,
+    manaCost: 30,
+    cooldown: 8,
+    damage: 5, // 초당 피해
+    duration: 6,
+    tick: 0.25, // 피해를 주는 간격(초). 소수 피해는 모아서 정수로 줌
+    range: 320, // 부채꼴 반지름
+    angle: 70, // 부채꼴 전체 각도(도)
+    color: 0xff7a2a,
+    ai: { skip: true },
+    desc: `입에서 불길을 뿜어, 바라보는 쪽 부채꼴 범위를 6초 동안 태웁니다. 범위 안의 상대는 초당 5의 피해를 받습니다. 시전자가 움직이면 부채꼴도 함께 따라갑니다.`,
   },
   {
     id: `cheonyeojubak`,
@@ -525,6 +563,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     kind: `fifth`,
     once: true,
     attr: `2`,
+    secret: true,
     chant: 4, // 영창의 마지막 구절. 앞 세 구절은 CHANT_SPELLS
     combo: `1234123314`,
     manaCost: 100,
@@ -573,6 +612,8 @@ const CHANT_SPELLS = [`432133441134`, `123431333442411134`, `34144421`].map((com
   category: `buff`,
   kind: `chant`,
   chant: i + 1,
+  secret: true,
+  discoverId: `fifthMagic`, // 제5법 본체와 같은 발견 기록을 씀
   attr: `2`,
   combo,
   manaCost: 0,
@@ -2164,6 +2205,55 @@ ce.rock = function (e, t) {
   };
 };
 /* 설정 메뉴(톱니바퀴 버튼): 테스트 토글 4종 + 조작 키 변경. 마법 키 4개(I~IV, 내부 id 1~4)도 변경 가능 */
+/* ───── 마법 발견: secret 마법은 도감·가이드에 나타나지 않다가, 발견되면 드러남.
+ * 조합 5키 이하: 실제 발동(cast)했을 때 발견. 조합이 더 긴 고위 마법: 앞 5키를 입력했을 때 발견 (발동 여부 무관).
+ * 기록은 브라우저(localStorage)에 발견한 id 목록만 저장. 설정 창의 '마법 발견 기록 초기화'로 지움 ───── */
+const DISC_KEY = `spellcode.discovered.v1`;
+let DISC = new Set();
+try {
+  DISC = new Set(JSON.parse(localStorage.getItem(DISC_KEY) || `[]`));
+} catch {}
+const spellKnown = (s) => !s.secret || DISC.has(s.discoverId ?? s.id);
+function discoverSpell(s) {
+  const id = s.discoverId ?? s.id;
+  if (DISC.has(id)) return false;
+  DISC.add(id);
+  try {
+    localStorage.setItem(DISC_KEY, JSON.stringify([...DISC]));
+  } catch {}
+  return true;
+}
+function resetDiscovered() {
+  DISC.clear();
+  try {
+    localStorage.removeItem(DISC_KEY);
+  } catch {}
+}
+function showDiscover(name) {
+  const el = document.createElement(`div`);
+  el.textContent = `발견: ${name}`;
+  el.style.cssText =
+    `position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;padding:6px 18px;border-radius:999px;` +
+    `background:#0b0f2ee6;border:1px solid #ffd479;color:#ffd479;font:700 15px var(--font);pointer-events:none;` +
+    `box-shadow:0 0 14px #ffd47966;transition:opacity .6s`;
+  document.body.appendChild(el);
+  setTimeout(() => (el.style.opacity = 0), 2200);
+  setTimeout(() => el.remove(), 2900);
+}
+function noteFound(s) {
+  if (!discoverSpell(s)) return;
+  const id = s.discoverId ?? s.id;
+  showDiscover((I.find((x) => x.id === id) ?? s).name);
+}
+function noteCast(s) {
+  if (s.secret && s.combo.length <= 5) noteFound(s);
+}
+function noteProgress(e) {
+  if (e.type !== `progress` || e.buffer?.length !== 5) return;
+  const b = e.buffer.join(``);
+  for (const s of [...I, ...CHANT_SPELLS])
+    if (s.secret && s.combo.length > 5 && s.combo.startsWith(b)) return noteFound(s);
+}
 /* 화면 표시 설정 (설정 창에서 켜고 끔, 브라우저에 저장). guide = 키 입력 중 '입력 가능한 마법' 목록 표시 */
 const UI = { guide: !0, stats: !0 }, // stats = 연습 모드 집계 (기본 켜짐)
   UI_KEY = `runeduel.ui`;
@@ -2281,7 +2371,7 @@ function SettingsUI(e) {
         )
         .join(
           ``,
-        )}</div><div class="st-msg">${msg}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button><h4>기록</h4><div class="st-grid one"><button data-ui="stats">집계 ${UI.stats ? `켜짐` : `꺼짐`}</button><button data-stat="view">기록 보기</button><button data-stat="clear">기록 지우기</button></div></section>`;
+        )}</div><div class="st-msg">${msg}</div><button class="st-reset" data-reset="1">기본 키로 되돌리기</button><h4>기록</h4><div class="st-grid one"><button data-ui="stats">집계 ${UI.stats ? `켜짐` : `꺼짐`}</button><button data-stat="view">기록 보기</button><button data-stat="clear">기록 지우기</button></div><h4>마법 발견</h4><div class="st-grid one"><button data-disc="reset">마법 발견 기록 초기화</button></div></section>`;
       let sp = panel.querySelector(`.settings-panel`);
       if (sp) {
         let kids = [...sp.children],
@@ -2315,6 +2405,12 @@ function SettingsUI(e) {
     } else if (b.dataset.stat) {
       if (b.dataset.stat === `view`) msg = statViewHtml();
       else if (b.dataset.stat === `clear` && confirm(`연습 모드 기록을 모두 지울까요?`)) (statClear(), (msg = `기록을 지웠습니다.`));
+      render();
+    } else if (b.dataset.disc) {
+      if (confirm(`마법 발견 기록을 모두 지울까요?`)) {
+        resetDiscovered();
+        msg = `발견 기록을 지웠습니다.`;
+      }
       render();
     } else if (b.dataset.tg) {
       let k = b.dataset.tg;
@@ -8791,6 +8887,83 @@ SIMCORE.WORLD_KINDS.redCross = {
     o.active = !1;
   },
 };
+/* 화염 방사 판정: 시전자 가슴에서 바라보는 쪽으로 펼쳐지는 부채꼴. 시전자를 따라다니며 방향도 매 틱 갱신 */
+function flameHits(o, rect) {
+  const c = o.caster.center(),
+    pts = [
+      [rect.x + rect.w / 2, rect.y + rect.h / 2],
+      [rect.x, rect.y],
+      [rect.x + rect.w, rect.y],
+      [rect.x, rect.y + rect.h],
+      [rect.x + rect.w, rect.y + rect.h],
+    ];
+  return pts.some(([x, y]) => {
+    const dx = (x - c.x) * o.dir,
+      dy = y - c.y;
+    return Math.hypot(dx, dy) <= o.range && Math.abs(Math.atan2(dy, dx)) <= o.half;
+  });
+}
+/* 늪지대 판정: 바닥 판정은 꽃밭과 같음 (발이 바닥 높이에 있고 가로로 겹칠 때만). 닿은 동안 둔화를 짧게 갱신하고 초당 피해 */
+SIMCORE.WORLD_KINDS.swamp = {
+  list: `swamps`,
+  startEvent: `swamp:start`,
+  step(sim, o, dt) {
+    for (const t of sim.targetsOf(o.team)) {
+      const h = t.hitRect(),
+        feet = h.y + h.h,
+        inside =
+          Math.abs(feet - o.fy) <= 6 && h.x + h.w >= o.cx - o.width / 2 && h.x <= o.cx + o.width / 2;
+      if (!inside) {
+        o.acc.delete(t);
+        continue;
+      }
+      sim.applySlow(t, 0.15, o.spell.slowMult);
+      const st = o.acc.get(t) ?? { t: 0, acc: 0 };
+      st.t += dt;
+      st.acc += o.dps * dt;
+      if (st.t >= o.spell.tick) {
+        const dmg = Math.floor(st.acc + 1e-9);
+        st.t = 0;
+        st.acc -= dmg;
+        if (dmg > 0) sim.damage(t, dmg, { spellId: o.spell.id, color: o.spell.color, point: t.center() });
+      }
+      o.acc.set(t, st);
+    }
+  },
+  end(sim, o) {
+    o.active = !1;
+  },
+};
+SIMCORE.WORLD_KINDS.flame = {
+  list: `flames`,
+  startEvent: `flame:start`,
+  step(sim, o, dt) {
+    if (!o.caster.alive) return (o.active = !1);
+    const c = o.caster.center();
+    o.x = c.x;
+    o.y = c.y;
+    o.dir = o.caster.facing >= 0 ? 1 : -1;
+    for (const t of sim.targetsOf(o.team)) {
+      if (!flameHits(o, t.hitRect())) {
+        o.acc.delete(t);
+        continue;
+      }
+      const st = o.acc.get(t) ?? { t: 0, acc: 0 };
+      st.t += dt;
+      st.acc += o.dps * dt;
+      if (st.t >= o.spell.tick) {
+        const dmg = Math.floor(st.acc + 1e-9);
+        st.t = 0;
+        st.acc -= dmg;
+        if (dmg > 0) sim.damage(t, dmg, { spellId: o.spell.id, color: o.spell.color, point: t.center() });
+      }
+      o.acc.set(t, st);
+    }
+  },
+  end(sim, o) {
+    o.active = !1;
+  },
+};
 SIMCORE.WORLD_KINDS.redBeam = {
   list: `redBeams`,
   startEvent: `redbeam:start`,
@@ -9073,6 +9246,152 @@ SIMCORE.registerKind(`redBeam`, {
   },
   view(sim, scene) {
     sim.on(`redbeam:start`, ({ redBeam: o }) => scene.addEffect(new RedBeamView(scene, o)));
+  },
+});
+/* 늪지대 연출: 바닥에 깔린 진흙 타원과 물결 고리 (그림 없이 그림판으로 그림) */
+class SwampView {
+  constructor(scene, o) {
+    ((this.scene = scene), (this.o = o), (this.alive = !0));
+    this.g = scene.add.graphics().setDepth(_.projectile - 2);
+  }
+  update() {
+    const o = this.o;
+    if (!this.alive) return !1;
+    if (!o.active) {
+      this.destroy();
+      return !1;
+    }
+    const t = this.scene.time.now / 1000,
+      g = this.g;
+    g.clear();
+    g.fillStyle(0x2f4a1a, 0.6);
+    g.fillEllipse(o.cx, o.fy - 4, o.width, 24);
+    g.fillStyle(0x55792b, 0.65);
+    g.fillEllipse(o.cx, o.fy - 5, o.width * 0.8, 14);
+    for (let i = 0; i < 3; i++) {
+      const p = (t * 0.5 + i / 3) % 1;
+      g.lineStyle(2, 0xb9e27a, 0.6 * (1 - p));
+      g.strokeEllipse(o.cx, o.fy - 4, o.width * 0.9 * p, 22 * p);
+    }
+    return !0;
+  }
+  destroy() {
+    if (!this.alive) return;
+    this.alive = !1;
+    this.g.destroy();
+  }
+}
+SIMCORE.registerKind(`swamp`, {
+  required: [`duration`, `width`, `damage`, `slowMult`],
+  handler(sim, { caster, spell, damage, aim }) {
+    // 폭발과 같은 타겟팅 규칙: 화면 안에서 가장 가까운 상대 위치, 없으면 바라보는 쪽 화면 끝
+    const pt = aim.view
+      ? SIMCORE.areaTargetNearest(sim, caster, aim)
+      : SIMCORE.areaTarget(aim, spell.range, sim.groundY);
+    sim.spawnWorldObject(`swamp`, {
+      active: !0,
+      team: caster.team,
+      caster,
+      spell,
+      dps: damage,
+      cx: pt.x,
+      fy: sim.floorAt(pt.x, pt.y) ?? sim.groundY,
+      width: spell.width,
+      acc: new Map(),
+      expiresAt: sim.now + spell.duration * 1e3,
+    });
+  },
+  view(sim, scene) {
+    sim.on(`swamp:start`, ({ swamp: o }) => scene.addEffect(new SwampView(scene, o)));
+  },
+});
+/* 화염 방사 연출: 23장(원본 45장 중 짝수 번호, 150×106 칸 6열)을 15fps 로 돌림 → 원본 1.5초 주기 유지 */
+const FLAME_SHEET = `assets/img/adc38a0c566a.webp`,
+  FLAME_CELL = [150, 106],
+  FLAME_FRAMES = 23,
+  FLAME_TILT = [-0.34, 0, 0.34]; // 줄기 세 개를 부채처럼 펼침 (라디안)
+/** 그림을 장면마다 한 번 텍스처로 올리고 애니메이션을 만듦 (ensureBloom 과 같은 방식) */
+function ensureFlame(scene, cb) {
+  const ready = () => {
+    if (!scene.anims.exists(`flameLoop`))
+      scene.anims.create({
+        key: `flameLoop`,
+        frames: Array.from({ length: FLAME_FRAMES }, (_, i) => ({ key: `flameSheet`, frame: `f` + i })),
+        frameRate: 15,
+        repeat: -1,
+      });
+    cb();
+  };
+  if (scene.textures.exists(`flameSheet`)) return ready();
+  const im = new Image();
+  im.onload = () => {
+    try {
+      if (!scene.textures.exists(`flameSheet`)) {
+        const t = scene.textures.addImage(`flameSheet`, im);
+        for (let i = 0; i < FLAME_FRAMES; i++)
+          t.add(`f` + i, 0, (i % 6) * FLAME_CELL[0], Math.floor(i / 6) * FLAME_CELL[1], FLAME_CELL[0], FLAME_CELL[1]);
+      }
+      ready();
+    } catch (x) {}
+  };
+  im.src = FLAME_SHEET;
+}
+class FlameView {
+  constructor(scene, o) {
+    ((this.scene = scene), (this.o = o), (this.alive = !0), (this.sprites = []));
+    ensureFlame(scene, () => {
+      if (!this.alive || !o.active) return;
+      for (let i = 0; i < FLAME_TILT.length; i++) {
+        const s = scene.add
+          .sprite(o.x, o.y, `flameSheet`, 0)
+          .setOrigin(0, 0.5)
+          .setDepth(_.fx + 1)
+          .setBlendMode(l.default.BlendModes.ADD)
+          .setAlpha(0.85);
+        s.play(`flameLoop`);
+        this.sprites.push(s);
+      }
+    });
+  }
+  update() {
+    const o = this.o;
+    if (!o.active || !this.alive) {
+      this.alive = !1;
+      this.sprites.forEach((s) => s.destroy());
+      return !1;
+    }
+    const sx = o.range / FLAME_CELL[0],
+      sy = (o.range * 0.55) / FLAME_CELL[1];
+    this.sprites.forEach((s, i) =>
+      s
+        .setPosition(o.x, o.y)
+        .setRotation(o.dir * FLAME_TILT[i])
+        .setScale(o.dir * sx, sy),
+    );
+    return !0;
+  }
+}
+SIMCORE.registerKind(`flame`, {
+  required: [`range`, `duration`, `tick`, `angle`],
+  handler(sim, { caster, spell, damage }) {
+    const p = caster.center();
+    sim.spawnWorldObject(`flame`, {
+      active: !0,
+      team: caster.team,
+      caster,
+      spell,
+      dps: damage,
+      dir: caster.facing >= 0 ? 1 : -1,
+      range: spell.range,
+      half: ((spell.angle / 2) * Math.PI) / 180,
+      x: p.x,
+      y: p.y,
+      acc: new Map(),
+      expiresAt: sim.now + spell.duration * 1e3,
+    });
+  },
+  view(sim, scene) {
+    sim.on(`flame:start`, ({ flame: o }) => scene.addEffect(new FlameView(scene, o)));
   },
 });
 /** 1111 십자가: 시전 자리에서 십자가 무리가 반짝이는 연출 (받은 64장 그림을 1.3초로) */
@@ -10255,8 +10574,8 @@ const RUNEAI = (() => {
             : (threat || foeAct || closeThreat || myHp < 0.7 || bigComing) && (L.vis || threat)
               ? 44 + (myHp < 0.5 ? 12 : 0) + (closeThreat ? 4 : 0)
               : 0,
-        instantGuard: () => {
-          if (cfg.smart && incomingIn(castSecOf(byId.instantGuard) * 0.8, castSecOf(byId.instantGuard) + 0.6)) return 70;
+        jonya: () => {
+          if (cfg.smart && incomingIn(castSecOf(byId.jonya) * 0.8, castSecOf(byId.jonya) + 0.6)) return 70;
           const big = hz.areas.find((h) => h.left > 1.0 && h.left < 2.6);
           if (big) return 62;
           if (bigComing && myHp < 0.75 && foeCasts && foe.mana >= 55) return 56;
@@ -10382,7 +10701,7 @@ const RUNEAI = (() => {
       };
       const kindScore = (sp) => {
         const h = sp.ai || {};
-        if (h.skip) return null;
+        if (h.skip || sp.secret) return null; // AI 는 기본 마법만 씀 (secret = 발견해야 나오는 마법)
         const kai = core.KIND_META[sp.kind]?.ai;
         if (kai) return () => kai(sp, cx);
         const w = h.weight || 0,
@@ -10603,7 +10922,7 @@ const RUNEAI = (() => {
           foeAct = recent(2) > 0 || foeTypingKey() !== null;
         if (
           (threat || foeAct) &&
-          [`magicShield`, `instantGuard`].some((id) => byId[id] && ready(byId[id], now, true))
+          [`magicShield`, `jonya`].some((id) => byId[id] && ready(byId[id], now, true))
         )
           return `defend`;
       }
@@ -11000,24 +11319,29 @@ function CodexUI() {
   panel.hidden = !0;
   document.body.appendChild(panel);
   panel.addEventListener(`mousedown`, (e) => e.preventDefault());
-  panel.innerHTML = `<section class="panel guide-box codex-panel"><div class="guide-top"><h3>마법 도감</h3><button class="guide-x" data-close="1" tabindex="-1" aria-label="닫기">✕</button></div><div class="cx-body"><div class="cx-list">${groups
-    .map(
-      (g) =>
-        `<div class="cx-gh">${RULE_ATTRS[g].name}${RULE_ATTRS[g].sub ? `<small>${RULE_ATTRS[g].sub}</small>` : ``}</div>` +
-        I.filter((e) => grp(e) === g && !e.codexHide)
-          .map(
-            (e) =>
-              `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : keys(e.combo)}</span></button>`,
-          )
-          .join(``),
-    )
-    .join(``)}</div><div class="cx-detail"></div></div></section>`;
+  /* 발견된 마법만 그림. 열 때마다 다시 그려서 방금 발견한 마법도 바로 나타남 */
+  const listHTML = () =>
+    groups
+      .map((g) => {
+        const rows = I.filter((e) => grp(e) === g && !e.codexHide && spellKnown(e));
+        return rows.length
+          ? `<div class="cx-gh">${RULE_ATTRS[g].name}${RULE_ATTRS[g].sub ? `<small>${RULE_ATTRS[g].sub}</small>` : ``}</div>` +
+              rows
+                .map(
+                  (e) =>
+                    `<button class="cx-row" tabindex="-1" data-i="${I.indexOf(e)}"><span>${e.name}</span><span class="cx-keys">${e.codexCombos ? `<kbd>IV</kbd><kbd>I·II·III</kbd>` : e.chant ? `<kbd>영창 4구절</kbd>` : keys(e.combo)}</span></button>`,
+                )
+                .join(``)
+          : ``;
+      })
+      .join(``);
+  panel.innerHTML = `<section class="panel guide-box codex-panel"><div class="guide-top"><h3>마법 도감</h3><button class="guide-x" data-close="1" tabindex="-1" aria-label="닫기">✕</button></div><div class="cx-body"><div class="cx-list">${listHTML()}</div><div class="cx-detail"></div></div></section>`;
   let list = panel.querySelector(`.cx-list`),
     det = panel.querySelector(`.cx-detail`),
     sel = 0,
     pick = (n) => {
       let dir = n >= sel ? 1 : -1;
-      while (I[n] && I[n].codexHide) n += dir;
+      while (I[n] && (I[n].codexHide || !spellKnown(I[n]))) n += dir;
       if (!I[n]) return;
       sel = n;
       let e = I[sel];
@@ -11036,7 +11360,7 @@ function CodexUI() {
     open = () => {
       let sp = document.querySelector(`.set-modal`);
       sp && !sp.hidden && (sp.hidden = !0);
-      (pick(sel), (panel.hidden = !1));
+      ((list.innerHTML = listHTML()), pick(sel), (panel.hidden = !1));
     };
   btn.addEventListener(`click`, () => (panel.hidden ? open() : close()));
   document
@@ -12101,7 +12425,7 @@ var Be = `
             `hit`,
           )
         : e.blocked === `invuln`
-          ? this.log(`순간 보호막이 피해를 무효화했습니다`, `good`)
+          ? this.log(`존야의 모래시계가 피해를 무효화했습니다`, `good`)
           : e.absorbed
             ? this.log(
                 `방패가 ${e.absorbed} 흡수 (남은 ${e.shieldLeft})${e.amount ? ` · 관통 피해 -${e.amount}` : ``}`,
@@ -12166,7 +12490,7 @@ var Be = `
           (s = this.snap.spell ?? null),
           i === `cancel` && (c = { loss: this.snap.loss }),
           i === `error` && ((a = r.length), (o = this.snap.errKey)));
-      let l = n.candidates.map((e) => L[e]),
+      let l = n.candidates.map((e) => L[e]).filter((s) => s && spellKnown(s)),
         u = i === `progress` && l.length === 1 ? l[0] : null,
         d = i === `success` && s ? s.color : u ? u.color : 13623551,
         len = r.length;
@@ -12340,7 +12664,9 @@ var Be = `
     bindInputEvents() {
       let me = this.player.c,
         on = (t, f) => this.sim.on(t, (e) => e.caster === me && f(e));
-      (on(`input`, ({ caster: c, ...e }) => this.bus.emit(`input`, e)),
+      (on(`cast`, (e) => noteCast(e.spell)),
+        on(`input`, (e) => noteProgress(e)),
+        on(`input`, ({ caster: c, ...e }) => this.bus.emit(`input`, e)),
         this.bus.on(`input`, (e) => SFX.input(e)),
         this.bus.on(`spell:cast`, (e) => {
           try {
