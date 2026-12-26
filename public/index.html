@@ -2288,7 +2288,7 @@ function SettingsUI(e) {
   if (!document.getElementById(`st-tab-css`)) {
     const css = document.createElement(`style`);
     css.id = `st-tab-css`;
-    css.textContent = `.settings-panel .st-tabs{display:flex;gap:6px;margin:6px 0 12px}.settings-panel .st-tabs button{flex:1}.settings-panel .st-vol{display:flex;flex-direction:column;gap:6px;margin:10px 0}.settings-panel .st-vol label{display:flex;justify-content:space-between;font-size:13px}.settings-panel .st-vol input{width:100%;accent-color:#7ffcf0}`;
+    css.textContent = `.settings-panel .st-tabs{display:flex;gap:6px;margin:6px 0 12px}.settings-panel .st-tabs button{flex:1}.settings-panel .st-tabs button.on{background:#ffffff1f;color:#9be7b4}.settings-panel .st-vol{display:flex;flex-direction:column;gap:8px;margin:8px 0;padding:10px 12px;border:6px solid transparent!important;border-image:var(--ui-frame-btn) 6 fill/6px stretch!important;background:#ffffff12}.settings-panel .st-vol label{display:flex;justify-content:space-between;align-items:center;font:600 12px var(--font);color:var(--text)}.settings-panel .st-vol label i{font:600 12px var(--font);font-style:normal;color:#9be7b4}.settings-panel .st-vol input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;padding:0;background:none;border:0;cursor:pointer;image-rendering:pixelated}.settings-panel .st-vol input[type=range]::-webkit-slider-runnable-track{height:10px;border:2px solid #0b1030;background:linear-gradient(90deg,#7ffcf0 var(--p),#0b1030 var(--p));box-shadow:inset 0 0 0 1px #ffffff33}.settings-panel .st-vol input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:18px;margin-top:-6px;background:#e8fffb;border:2px solid #0b1030;box-shadow:0 0 6px #7ffcf0aa}.settings-panel .st-vol input[type=range]::-moz-range-track{height:10px;border:2px solid #0b1030;background:linear-gradient(90deg,#7ffcf0 var(--p),#0b1030 var(--p))}.settings-panel .st-vol input[type=range]::-moz-range-thumb{width:12px;height:18px;background:#e8fffb;border:2px solid #0b1030;border-radius:0;box-shadow:0 0 6px #7ffcf0aa}`;
     document.head.appendChild(css);
   }
   let tm = TESTMODE,
@@ -2395,7 +2395,7 @@ function SettingsUI(e) {
           [`sound`, `음향`],
         ],
         vol = (k, n) =>
-          `<div class="st-vol"><label>${n} <i>${AUDIO[k]}%</i></label><input type="range" min="0" max="100" step="5" value="${AUDIO[k]}" data-vol="${k}"></div>`,
+          `<div class="st-vol"><label>${n} <i>${AUDIO[k]}%</i></label><input type="range" min="0" max="100" step="5" value="${AUDIO[k]}" data-vol="${k}" style="--p:${AUDIO[k]}%"></div>`,
         test =
           panel.dataset.src === `start`
             ? ``
@@ -2471,6 +2471,7 @@ function SettingsUI(e) {
     const v = t.target.dataset.vol;
     if (!v) return;
     AUDIO[v] = +t.target.value;
+    t.target.style.setProperty(`--p`, `${AUDIO[v]}%`);
     saveAudio();
     (v === `bgm` ? BGM : SFX).setLevel(AUDIO[v] / 100);
     const i = t.target.parentElement.querySelector(`i`);
