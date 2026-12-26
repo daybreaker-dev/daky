@@ -269,6 +269,24 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `가장 가까운 상대 발밑 바닥에 늪을 만듭니다. 화면 안에 상대가 없으면 바라보는 쪽 화면 끝에 생깁니다. 늪에 닿은 적은 둔화(30%)에 걸리고 초당 2의 피해를 받습니다.`,
   },
   {
+    id: `ice`,
+    name: `빙하 지대`,
+    category: `attack`,
+    kind: `ice`,
+    secret: true, // 새 마법은 발견해야 도감·가이드에 나타남
+    attr: `2`,
+    combo: `2331`,
+    manaCost: 25,
+    cooldown: 12,
+    duration: 8,
+    width: 700, // 얼음판 가로 길이(px). 늪지대와 같음
+    damage: 2, // 초당 피해 (늪지대와 같음)
+    tick: 0.1,
+    color: 0xbfe9ff,
+    ai: { skip: true },
+    desc: `자신의 발밑에 얼음판을 깝니다. 얼음 위에서는 가속과 제동이 느려 미끄러지듯 움직입니다. 얼음에 닿은 상대는 초당 2의 피해를 받습니다.`,
+  },
+  {
     id: `haste`,
     name: `가속`,
     category: `buff`,
@@ -1489,8 +1507,9 @@ var re = class {
             a.moveSpeedMult *
             r *
             (this.crouching ? RULES.crouchSpeedMult : 1),
-          s = this.grounded ? p.groundAccel : p.airAccel,
-          c = this.grounded ? p.groundDecel : p.airDecel,
+          onIce = this.grounded && this.scene.sim.isSlippery(this.c),
+          s = this.grounded ? p.groundAccel * (onIce ? ICE_ACCEL_MUL : 1) : p.airAccel,
+          c = this.grounded ? p.groundDecel * (onIce ? ICE_DECEL_MUL : 1) : p.airDecel,
           l = i.velocity.x,
           u = o === 0 ? c : s;
         (i.setVelocityX(
@@ -7414,6 +7433,18 @@ const SIMCORE = (() => {
         f.acc.set(t, st);
       }
     },
+    /** 얼음 위 여부: 발이 얼음판 바닥 높이에 있고 가로로 겹치면 true (이동 가속·제동이 줄어 미끄러짐) */
+    isSlippery(t) {
+      const h = t.hitRect(),
+        feet = h.y + h.h;
+      return this.ices.some(
+        (o) =>
+          o.active &&
+          Math.abs(feet - o.fy) <= 6 &&
+          h.x + h.w >= o.cx - o.width / 2 &&
+          h.x <= o.cx + o.width / 2,
+      );
+    },
     /* ───── 지속 월드 오브젝트 공통 처리 (WORLD_KINDS 표 참고) ───── */
     spawnWorldObject(kind, o) {
       const k = WORLD_KINDS[kind];
@@ -9303,6 +9334,95 @@ SIMCORE.registerKind(`swamp`, {
   },
   view(sim, scene) {
     sim.on(`swamp:start`, ({ swamp: o }) => scene.addEffect(new SwampView(scene, o)));
+  },
+});
+/* 빙하 지대: 얼음 위에서는 지상 가속·제동이 줄어 미끄러짐 (ICE_ACCEL_MUL / ICE_DECEL_MUL). 판정 방식은 늪지대와 같고 둔화 대신 미끄럼 */
+const ICE_ACCEL_MUL = 0.15,
+  ICE_DECEL_MUL = 0.08;
+SIMCORE.WORLD_KINDS.ice = {
+  list: `ices`,
+  startEvent: `ice:start`,
+  step(sim, o, dt) {
+    for (const t of sim.targetsOf(o.team)) {
+      const h = t.hitRect(),
+        feet = h.y + h.h,
+        inside =
+          Math.abs(feet - o.fy) <= 6 && h.x + h.w >= o.cx - o.width / 2 && h.x <= o.cx + o.width / 2;
+      if (!inside) {
+        o.acc.delete(t);
+        continue;
+      }
+      const st = o.acc.get(t) ?? { t: 0, acc: 0 };
+      st.t += dt;
+      st.acc += o.dps * dt;
+      if (st.t >= o.spell.tick) {
+        const dmg = Math.floor(st.acc + 1e-9);
+        st.t = 0;
+        st.acc -= dmg;
+        if (dmg > 0) sim.damage(t, dmg, { spellId: o.spell.id, color: o.spell.color, point: t.center() });
+      }
+      o.acc.set(t, st);
+    }
+  },
+  end(sim, o) {
+    o.active = !1;
+  },
+};
+/* 빙하 지대 연출: 발밑에 깔린 얼음판과 반짝이는 결정 (그림판으로 그림) */
+class IceView {
+  constructor(scene, o) {
+    ((this.scene = scene), (this.o = o), (this.alive = !0));
+    this.g = scene.add.graphics().setDepth(_.projectile - 2);
+  }
+  update() {
+    const o = this.o;
+    if (!this.alive) return !1;
+    if (!o.active) {
+      this.destroy();
+      return !1;
+    }
+    const t = this.scene.time.now / 1000,
+      g = this.g,
+      x = o.cx - o.width / 2;
+    g.clear();
+    g.fillStyle(0x6fb8d9, 0.55);
+    g.fillRoundedRect(x, o.fy - 8, o.width, 8, 3);
+    g.fillStyle(0xd9f4ff, 0.85);
+    g.fillRoundedRect(x + 4, o.fy - 8, o.width - 8, 3, 2);
+    for (let i = 0; i < 4; i++) {
+      const p = (t * 0.4 + i / 4) % 1,
+        sx = x + o.width * ((i * 0.23 + 0.1) % 1);
+      g.lineStyle(1.5, 0xffffff, 0.7 * (1 - p));
+      g.lineBetween(sx - 6, o.fy - 8 - p * 12, sx + 6, o.fy - 8 - p * 12);
+    }
+    return !0;
+  }
+  destroy() {
+    if (!this.alive) return;
+    this.alive = !1;
+    this.g.destroy();
+  }
+}
+SIMCORE.registerKind(`ice`, {
+  required: [`duration`, `width`, `damage`],
+  handler(sim, { caster, spell, damage }) {
+    // 자신의 발밑에 생성 (타겟팅 없음). 발판 위라면 그 발판 바닥 높이
+    const c = caster.center();
+    sim.spawnWorldObject(`ice`, {
+      active: !0,
+      team: caster.team,
+      caster,
+      spell,
+      dps: damage,
+      cx: c.x,
+      fy: sim.floorAt(c.x, c.y) ?? sim.groundY,
+      width: spell.width,
+      acc: new Map(),
+      expiresAt: sim.now + spell.duration * 1e3,
+    });
+  },
+  view(sim, scene) {
+    sim.on(`ice:start`, ({ ice: o }) => scene.addEffect(new IceView(scene, o)));
   },
 });
 /* 화염 방사 연출: 23장(원본 45장 중 짝수 번호, 150×106 칸 6열)을 15fps 로 돌림 → 원본 1.5초 주기 유지 */
