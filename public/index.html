@@ -1248,7 +1248,7 @@ var re = class {
             (this.nextTick.guard = e + 45)));
       } else this.guard.setVisible(!1);
       if (au.flag !== void 0 && n.alive) {
-        const hh = n.crouching ? n.crouchHitH : n.hitH; // 백기 자루 끝을 머리 위 키 표시보다 한 칸 위에 둠
+        const hh = n.crouching ? n.c.crouchHitH : n.c.hitH; // 백기 자루 끝을 머리 위 키 표시보다 한 칸 위에 둠 (n 은 뷰, 키 높이는 전투 객체 n.c 에 있음)
         this.flag.setVisible(!0).setPosition(a, n.y - hh - 40).setFrame(String(Math.floor(e / 130) % 8));
       } else this.flag.setVisible(!1);
       if (au.circle !== void 0 && n.alive) {
@@ -14557,6 +14557,13 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
         ["gesturestart", "gesturechange", "gestureend"].forEach((t) =>
           document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
         document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+        /* iOS 더블탭 확대: user-scalable=no 를 무시하므로 짧은 연속 탭의 두 번째 touchend 를 막음 (입력칸 제외) */
+        let lastTapEnd = 0;
+        document.addEventListener("touchend", (e) => {
+          const now = Date.now();
+          if (now - lastTapEnd < 350 && !e.target.closest("input, textarea, select")) e.preventDefault();
+          lastTapEnd = now;
+        }, { passive: false });
       }
     </script>
       <style id="rotate-hint-css">
