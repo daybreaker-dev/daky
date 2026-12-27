@@ -140,6 +140,20 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `쿠나이 6개가 머리 위에 부채꼴로 떠 있습니다. 대시할 때마다 1개씩 대시 방향으로 던지며, 다 던지면 더 쓸 수 없습니다. 떨어진 쿠나이는 바닥에 5초간 박혀 있습니다.`,
   },
   {
+    id: `kunaiWarp`,
+    name: `비뢰신의 술`,
+    category: `defense`,
+    kind: `kunaiWarp`,
+    attr: `3`,
+    combo: `4323`,
+    manaCost: 10,
+    cooldown: 0,
+    color: 0xffe14a,
+    secret: true, // 새 마법은 발견해야 도감·가이드에 나타남
+    ai: { skip: true },
+    desc: `남아 있는 쿠나이 중 가장 가까운 쿠나이가 있는 곳으로 순간이동합니다. 박혀 있는 것과 날아가는 것이 대상입니다.`,
+  },
+  {
     id: `iceLance`,
     name: `얼음창`,
     category: `attack`,
@@ -7859,6 +7873,14 @@ const SIMCORE = (() => {
       this.emit("projectile:spawn", { proj: p });
       return p;
     },
+    /* 쿠나이 등 중력 발사체가 지형·장애물·바닥에 박힘. 박힌 자리는 5초 동안 기록 (비뢰신의 술 대상) */
+    stickProjectile(p, x, y) {
+      p.x = x;
+      p.y = y;
+      (this.kunaiStuck ??= []).push({ x, y, team: p.team, spellId: p.spellId, until: this.now + 5e3 });
+      this.emit("projectile:stick", { proj: p });
+      this.killProjectile(p);
+    },
     killProjectile(p) {
       if (p.alive) {
         p.alive = false;
@@ -7952,6 +7974,10 @@ const SIMCORE = (() => {
           this.reflectProjectile(p, h.obj, hx, hy, h.nx, h.ny);
           return;
         }
+        if (h.type === "world" && p.gravity) {
+          this.stickProjectile(p, hx, hy);
+          return;
+        }
         this.emit("projectile:impact", { proj: p, x: hx, y: hy });
         p.x = hx;
         p.y = hy;
@@ -7962,10 +7988,7 @@ const SIMCORE = (() => {
         const f = this.floorAt(x1, y1);
         if (f != null && y1 >= f) {
           // 바닥(발판 윗면)에 닿으면 그 자리에 박힘
-          p.x = x1;
-          p.y = f;
-          this.emit("projectile:stick", { proj: p });
-          this.killProjectile(p);
+          this.stickProjectile(p, x1, f);
           return;
         }
       }
@@ -8225,6 +8248,7 @@ const SIMCORE = (() => {
         this.killProjectile(p);
       });
       this.projectiles = [];
+      this.kunaiStuck = [];
       this.areas.forEach((a) => {
         a.done = true;
         this.emit("area:cancel", { area: a });
@@ -9890,6 +9914,66 @@ SIMCORE.registerKind(`redLance`, {
   },
 });
 SIMCORE.registerKind(`redSeal`, { handler: redFollow });
+/* 비뢰신의 술: 내 쿠나이(날아가는 것 + 박힌 것) 중 가장 가까운 것의 자리로 순간이동. 쿠나이가 없으면 아무 일도 없음 */
+function kunaiWarpCast(sim, { caster }) {
+  const cands = [];
+  for (const q of sim.projectiles) if (q.alive && q.spellId === `kunai` && q.team === caster.team) cands.push(q);
+  for (const k of sim.kunaiStuck ?? []) if (k.spellId === `kunai` && k.team === caster.team && sim.now < k.until) cands.push(k);
+  if (!cands.length) return;
+  const from = caster.center();
+  let best = cands[0],
+    bd = Infinity;
+  for (const k of cands) {
+    const d = Math.hypot(k.x - from.x, k.y - from.y);
+    if (d < bd) ((bd = d), (best = k));
+  }
+  const hh = caster.y - from.y; // 중심에서 발끝까지 거리 유지
+  caster.x = best.x;
+  caster.y = best.y + hh;
+  /* 화면의 캐릭터는 뷰 좌표가 기준(매 틱 c.x 로 복사)이라 뷰와 물리 몸체도 함께 옮김 */
+  const v = caster.view;
+  if (v?.sprite) {
+    v.sprite.setPosition(caster.x, caster.y);
+    v.sprite.body?.reset(caster.x, caster.y);
+  }
+  sim.emit(`kunai:warp`, { from, to: caster.center() });
+}
+/* 노란 네 갈래 별: 0.6초 동안 커졌다 작아지며 살짝 돌아감 */
+function sparkStar(scene, p) {
+  const g = scene.add.graphics().setDepth(_.fx),
+    t0 = scene.now,
+    R = 26,
+    pts = Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4,
+        r = i % 2 ? R * 0.28 : R;
+      return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+    });
+  scene.addEffect({
+    update(now) {
+      const t = (now - t0) / 600;
+      if (t >= 1) return (g.destroy(), !1);
+      const k = Math.sin(Math.PI * t);
+      g.clear()
+        .fillStyle(0xffe14a, 0.25 * k)
+        .fillCircle(0, 0, R * 0.7 * k)
+        .fillStyle(0xffe14a, 0.95)
+        .fillPoints(
+          pts.map((q) => ({ x: q.x * k, y: q.y * k })),
+          true,
+        )
+        .fillStyle(0xffffff, k)
+        .fillCircle(0, 0, 2.5 * k);
+      g.setPosition(p.x, p.y).setRotation(t * 0.6);
+      return !0;
+    },
+  });
+}
+SIMCORE.registerKind(`kunaiWarp`, {
+  handler: kunaiWarpCast,
+  view(sim, scene) {
+    sim.on(`kunai:warp`, ({ from, to }) => (sparkStar(scene, from), sparkStar(scene, to)));
+  },
+});
 /* 쿠나이: 시전하면 지속 시간 동안 머리 위 부채꼴로 떠 있음. 대시하면 6개가 대시 방향으로 날아가고 곧바로 다시 나타남.
  * 대시 신호는 dashActionStart 의 act 이벤트 (상대 화면에서도 같은 act 로 재현) */
 function kunaiPose(i, n, c) {
