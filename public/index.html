@@ -14483,6 +14483,29 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
 .st-keys button.wait{outline:2px solid #ffd070;outline-offset:1px}
 .guide-box.settings-panel button.duel-ai{color:#ffffff!important}
 </style>
+<style id="mobile-ui-css">
+/* 모바일(터치 기기) 전용 레이아웃. 데스크톱 스타일은 건드리지 않음 */
+@media (pointer:coarse){
+  /* 슬롯 제거: 모바일은 우하단 1~4 버튼으로 마법 입력 */
+  #hud .hud-bottom .slots-frame{display:none!important}
+  /* 마법 가이드 등 메뉴는 우측 상단에 항상 표시 (대결 중 숨김 규칙 무효화) */
+  #hud .hud-menu,#hud.pvp .hud-menu{display:flex!important;top:8px;right:8px;gap:6px}
+  #hud .hud-menu .menu-btn img{width:38px}
+  #hud .hud-menu .menu-btn[data-menu="duel"]{display:none!important}
+}
+@media (pointer:coarse) and (orientation:landscape){
+  #hud .hud-top,#hud.pvp .hud-top{left:300px;right:220px;top:14px}
+  #hud .hud-foe{top:56px;right:8px;zoom:.62;width:450px}
+}
+@media (pointer:coarse) and (orientation:portrait){
+  /* 세로: 라운드 점수 → 내 상태 → 상대 상태 → 로그 순으로 쌓기 */
+  #hud .pvp-score{top:58px;transform:translateX(-50%) scale(.85)}
+  /* zoom 은 top/left 도 같이 줄어들므로 1/zoom 배 값으로 적음 */
+  #hud .hud-left{zoom:.5;top:248px;left:16px}
+  #hud .hud-foe{top:448px;right:16px;zoom:.5;width:450px}
+  #hud .hud-top,#hud.pvp .hud-top{top:322px;left:8px;right:8px}
+}
+</style>
 </head>
   <body>
     <div id="app">
