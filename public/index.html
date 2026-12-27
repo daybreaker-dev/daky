@@ -6531,12 +6531,12 @@ const SIMCORE = (() => {
   };
   function registerKind(
     name,
-    { handler, required = [], fmt = null, ai = null, check = null, view = null },
+    { handler, required = [], fmt = null, ai = null, check = null, view = null, precheck = null },
   ) {
     if (typeof handler !== "function")
       throw new Error(`registerKind(${name}): handler 함수가 필요합니다`);
     KIND_HANDLERS[name] = handler;
-    KIND_META[name] = { required, fmt, ai, check, view };
+    KIND_META[name] = { required, fmt, ai, check, view, precheck };
   }
 
   /* ───────── 지속 월드 오브젝트 종류 (가시벽·안개·장벽 …). 새 종류는 여기에 등록 ─────────
@@ -7140,6 +7140,7 @@ const SIMCORE = (() => {
         }
       }
       this.entities = this.entities.filter((e) => e.alive);
+      this.releaseStuckKunai();
       for (const p of this.projectiles) this.stepProjectile(p, dt);
       this.projectiles = this.projectiles.filter((p) => p.alive);
       for (const a of this.areas) if (!a.done && now - a.bornAt >= a.delay) this.explodeArea(a);
@@ -7726,6 +7727,8 @@ const SIMCORE = (() => {
       if (spell.once && c.buffs.has(spell.id)) return fail("active"); // 켜져 있는 동안에는 다시 쓸 수 없음
       const cd = this.cooldownOf(c, spell);
       if (cd.remaining > 0) return fail("cooldown", { remaining: cd.remaining });
+      const pre = KIND_META[spell.kind]?.precheck?.(this, c, spell);
+      if (pre) return fail(pre); // 마나 부족과 같은 판정: 마나·쿨타임 소모 없이 실패
       const cost = this.effectiveCost(spell);
       if (c.mana < cost) return fail("mana", { need: Math.ceil(cost), have: Math.floor(c.mana) });
       c.spendMana(cost);
@@ -7874,12 +7877,25 @@ const SIMCORE = (() => {
       return p;
     },
     /* 쿠나이 등 중력 발사체가 지형·장애물·바닥에 박힘. 박힌 자리는 5초 동안 기록 (비뢰신의 술 대상) */
-    stickProjectile(p, x, y) {
+    stickProjectile(p, x, y, obj = null) {
       p.x = x;
       p.y = y;
-      (this.kunaiStuck ??= []).push({ x, y, team: p.team, spellId: p.spellId, until: this.now + 5e3 });
-      this.emit("projectile:stick", { proj: p });
+      const stuck = { x, y, team: p.team, spellId: p.spellId, until: this.now + 5e3, obj, spell: p.spell, radius: p.radius, damage: p.damage, color: p.color, gravity: p.gravity };
+      (this.kunaiStuck ??= []).push(stuck);
+      this.emit("projectile:stick", { proj: p, stuck });
       this.killProjectile(p);
+    },
+    /* 박혀 있던 장애물이 사라지면(예: 가시벽 종료) 그 자리에서 다시 중력을 받아 떨어짐. 시간이 다 된 것은 사라짐 */
+    releaseStuckKunai() {
+      const list = this.kunaiStuck;
+      if (!list?.length) return;
+      this.kunaiStuck = list.filter((k) => {
+        if (this.now >= k.until) return ((k.released = !0), !1);
+        if (!k.obj || k.obj.active !== false) return !0; // 지형·살아 있는 장애물에는 계속 박혀 있음
+        k.released = !0;
+        this.spawnProjectile({ team: k.team, spell: k.spell, spellId: k.spellId, visual: `kunai`, x: k.x, y: k.y, angle: Math.PI / 2, speed: 0, range: 1500, radius: k.radius, damage: k.damage, color: k.color, pierce: 1, extra: { gravity: k.gravity, vx: 0, vy: 0 } });
+        return !1;
+      });
     },
     killProjectile(p) {
       if (p.alive) {
@@ -7975,7 +7991,7 @@ const SIMCORE = (() => {
           return;
         }
         if (h.type === "world" && p.gravity) {
-          this.stickProjectile(p, hx, hy);
+          this.stickProjectile(p, hx, hy, h.obj);
           return;
         }
         this.emit("projectile:impact", { proj: p, x: hx, y: hy });
@@ -9939,11 +9955,11 @@ function warpSpot(sim, caster, tx, ty) {
   return best;
 }
 /* 비뢰신의 술: 내 쿠나이(날아가는 것 + 박힌 것) 중 가장 가까운 것의 자리로 순간이동. 쿠나이가 없으면 아무 일도 없음 */
-function kunaiWarpCast(sim, { caster }) {
+function kunaiWarpPlan(sim, caster) {
   const cands = [];
   for (const q of sim.projectiles) if (q.alive && q.spellId === `kunai` && q.team === caster.team) cands.push(q);
   for (const k of sim.kunaiStuck ?? []) if (k.spellId === `kunai` && k.team === caster.team && sim.now < k.until) cands.push(k);
-  if (!cands.length) return;
+  if (!cands.length) return null;
   const from = caster.center();
   let best = cands[0],
     bd = Infinity;
@@ -9953,16 +9969,21 @@ function kunaiWarpCast(sim, { caster }) {
   }
   const hh = caster.y - from.y; // 중심에서 발끝까지 거리 유지
   const spot = warpSpot(sim, caster, best.x, best.y + hh);
-  if (!spot) return; // 쿠나이 주변에 몸이 들어갈 자리가 없으면 취소 (마나만 듦)
-  caster.x = spot.x;
-  caster.y = spot.y;
+  return spot && { from, spot };
+}
+/* 쿠나이가 없거나 몸이 들어갈 자리가 없으면 취소 (cast 에서 마나 부족과 같은 판정) */
+function kunaiWarpCast(sim, { caster }) {
+  const plan = kunaiWarpPlan(sim, caster);
+  if (!plan) return;
+  caster.x = plan.spot.x;
+  caster.y = plan.spot.y;
   /* 화면의 캐릭터는 뷰 좌표가 기준(매 틱 c.x 로 복사)이라 뷰와 물리 몸체도 함께 옮김 */
   const v = caster.view;
   if (v?.sprite) {
     v.sprite.setPosition(caster.x, caster.y);
     v.sprite.body?.reset(caster.x, caster.y);
   }
-  sim.emit(`kunai:warp`, { from, to: caster.center() });
+  sim.emit(`kunai:warp`, { from: plan.from, to: caster.center() });
 }
 /* 노란 네 갈래 별: 0.6초 동안 커졌다 작아지며 살짝 돌아감 */
 function sparkStar(scene, p) {
@@ -9995,6 +10016,7 @@ function sparkStar(scene, p) {
   });
 }
 SIMCORE.registerKind(`kunaiWarp`, {
+  precheck: (sim, c) => (kunaiWarpPlan(sim, c) ? null : `noTarget`),
   handler: kunaiWarpCast,
   view(sim, scene) {
     sim.on(`kunai:warp`, ({ from, to }) => (sparkStar(scene, from), sparkStar(scene, to)));
@@ -10062,12 +10084,12 @@ function kunaiFx(scene, c, spell) {
   });
 }
 /* 바닥에 박힌 쿠나이: 5초 뒤 사라짐 (닿아도 피해 없음) */
-function kunaiStick(scene, p) {
+function kunaiStick(scene, p, stuck) {
   const g = drawKunai(scene.add.graphics().setDepth(_.projectile - 1), 1.2).setPosition(p.x, p.y).setRotation(p.angle),
     t0 = scene.now;
   scene.addEffect({
     update(now) {
-      if (now - t0 < 5e3) return !0;
+      if (!stuck.released && now - t0 < 5e3) return !0;
       return (g.destroy(), !1);
     },
   });
@@ -10078,7 +10100,7 @@ SIMCORE.registerKind(`kunai`, {
   view(sim, scene) {
     sim.on(`act`, (v) => v.action === `kunai` && kunaiFire(sim, v.caster, v.dir));
     sim.on(`kunai:start`, ({ caster, spell }) => kunaiFx(scene, caster, spell));
-    sim.on(`projectile:stick`, ({ proj }) => proj.spellId === `kunai` && kunaiStick(scene, proj));
+    sim.on(`projectile:stick`, ({ proj, stuck }) => proj.spellId === `kunai` && kunaiStick(scene, proj, stuck));
   },
 });
 SIMCORE.registerKind(`redBeam`, {
@@ -13666,6 +13688,8 @@ var Be = `
           ? this.log(`이미 ${e.spell.name} 상태입니다`, `bad`)
           : e.reason === `silenced`
             ? this.log(`침묵 상태 — 마법을 쓸 수 없습니다`, `bad`)
+            : e.reason === `noTarget`
+              ? this.log(`${e.spell.name} 실패 — 쿠나이가 없거나 몸이 들어갈 자리가 없음`, `bad`)
             : e.reason === `countered` &&
               this.log(`${e.spell.name} 이(가) 간파당했습니다 — 상대가 대신 발동`, `bad`),
         (this.snap = {
