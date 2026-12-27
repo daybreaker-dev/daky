@@ -118,6 +118,27 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `직선으로 날아가는 화염 발사체.`,
   },
   {
+    id: `kunai`,
+    name: `쿠나이`,
+    category: `attack`,
+    kind: `kunai`,
+    attr: `1`,
+    combo: `1213`,
+    manaCost: 50,
+    cooldown: 10,
+    duration: 8,
+    count: 6,
+    damage: 8,
+    speed: 1100,
+    range: 950,
+    radius: 10,
+    pierce: 1,
+    color: 0xdfe6f5,
+    secret: true, // 새 마법은 발견해야 도감·가이드에 나타남
+    ai: { skip: true },
+    desc: `지속 시간 동안 쿠나이 6개가 머리 위에 부채꼴로 떠 있습니다. 대시할 때마다 대시 방향으로 던지고, 던진 쿠나이는 바로 다시 나타납니다.`,
+  },
+  {
     id: `iceLance`,
     name: `얼음창`,
     category: `attack`,
@@ -2016,6 +2037,14 @@ function se(e, t, n, r = 1) {
     .setBlendMode(oe)
     .setDepth(_.projectile);
 }
+/* 쿠나이 그림: 날카로운 쪽이 +x (날 끝). 자루와 고리는 뒤쪽 */
+function drawKunai(g, s, col = 0xdfe6f5) {
+  g.clear();
+  g.fillStyle(col, 1).fillTriangle(20 * s, 0, -2 * s, -4 * s, -2 * s, 4 * s);
+  g.fillStyle(0x2a2f44, 1).fillRect(-13 * s, -1.5 * s, 12 * s, 3 * s);
+  g.lineStyle(2 * s, 0x2a2f44, 1).strokeCircle(-16 * s, 0, 4 * s);
+  return g;
+}
 var ce = {
   fireball(e, t) {
     let n = t.scale,
@@ -2039,6 +2068,23 @@ var ce = {
         (r.setTint(e), i.setTint(e));
       },
       destroy: () => a.forEach((e) => e.destroy()),
+    };
+  },
+  kunai(e, t) {
+    let n = t.scale,
+      g = e.add.graphics().setDepth(_.projectile);
+    drawKunai(g, 1.2 * n);
+    return {
+      update() {
+        (g.setPosition(t.x, t.y).setRotation(t.angle),
+          t.fx.trail(`iceTrail`, t.x - t.dirX * 16 + (Math.random() - 0.5) * 6, t.y - t.dirY * 16, 1));
+      },
+      impact: (e, r) => t.fx.iceImpact(e, r, n),
+      fizzle: (e, n) => t.fx.burst(`iceShards`, e, n, 4),
+      recolor(e) {
+        drawKunai(g, 1.2 * n, e);
+      },
+      destroy: () => g.destroy(),
     };
   },
   iceLance(e, t) {
@@ -8418,6 +8464,11 @@ const SIMCORE = (() => {
         this.emit("act:remote", v);
         this.emit("act", v);
       }
+      if (c.alive && c.buffs.has("kunai")) {
+        const v = { caster: c, action: "kunai", dir: c.facing >= 0 ? 1 : -1 };
+        this.emit("act:remote", v);
+        this.emit("act", v);
+      }
       const name = this.flags(c).dashAction;
       if (!name || !ACTIONS[name] || !c.alive) return;
       const dir = c.facing >= 0 ? 1 : -1;
@@ -9819,6 +9870,68 @@ SIMCORE.registerKind(`redLance`, {
   },
 });
 SIMCORE.registerKind(`redSeal`, { handler: redFollow });
+/* 쿠나이: 시전하면 지속 시간 동안 머리 위 부채꼴로 떠 있음. 대시하면 6개가 대시 방향으로 날아가고 곧바로 다시 나타남.
+ * 대시 신호는 dashActionStart 의 act 이벤트 (상대 화면에서도 같은 act 로 재현) */
+function kunaiPose(i, n, c) {
+  const p = c.center(),
+    a = (n > 1 ? -1 + (2 * i) / (n - 1) : 0) * 1.1,
+    fx = p.x,
+    fy = p.y - 70,
+    x = fx + Math.sin(a) * 60,
+    y = fy - Math.cos(a) * 60;
+  return { x, y, angle: Math.atan2(p.y - y, p.x - x) }; // 날카로운 쪽(+x)이 캐릭터 가운데를 향함
+}
+function kunaiCast(sim, { caster, spell, damage }) {
+  caster.buffs.add(
+    { id: spell.id, name: spell.name, color: spell.color, kind: `status` },
+    { duration: spell.duration, source: caster.id, tags: [], params: { damage, spell } },
+    sim.now,
+  );
+  sim.emit(`kunai:start`, { caster, spell });
+}
+function kunaiFire(sim, caster, dir) {
+  const b = caster.buffs.map.get(`kunai`);
+  if (!b || !caster.alive) return;
+  const spell = b.params.spell,
+    c = caster.center();
+  for (let i = 0; i < spell.count; i++) {
+    /* 몸통 높이에 세로로 펼쳐서 발사 (머리 위 자리에서 쏘면 상대 몸을 지나침) */
+    sim.spawnProjectile({
+      team: caster.team,
+      spell,
+      visual: `kunai`,
+      x: c.x + dir * 20,
+      y: c.y + (i - (spell.count - 1) / 2) * 9,
+      angle: dir > 0 ? 0 : Math.PI,
+      speed: spell.speed,
+      range: spell.range,
+      radius: spell.radius,
+      damage: b.params.damage,
+      color: spell.color,
+    });
+  }
+}
+function kunaiFx(scene, c, spell) {
+  const gs = Array.from({ length: spell.count }, () => drawKunai(scene.add.graphics().setDepth(_.player + 1), 1.2));
+  scene.addEffect({
+    update() {
+      if (!c.alive || !c.buffs.has(`kunai`)) return (gs.forEach((g) => g.destroy()), !1);
+      gs.forEach((g, i) => {
+        const q = kunaiPose(i, spell.count, c);
+        g.setPosition(q.x, q.y).setRotation(q.angle);
+      });
+      return !0;
+    },
+  });
+}
+SIMCORE.registerKind(`kunai`, {
+  required: [`count`, `speed`, `range`, `radius`],
+  handler: kunaiCast,
+  view(sim, scene) {
+    sim.on(`act`, (v) => v.action === `kunai` && kunaiFire(sim, v.caster, v.dir));
+    sim.on(`kunai:start`, ({ caster, spell }) => kunaiFx(scene, caster, spell));
+  },
+});
 SIMCORE.registerKind(`redBeam`, {
   required: [`range`, `width`, `windup`, `duration`, `fade`, `tick`, `size`],
   handler(sim, { caster, spell, damage }) {
