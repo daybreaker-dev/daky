@@ -939,6 +939,146 @@ var z = class {
         this.listeners.clear());
     }
   };
+// ── 모바일 터치 조작 (모바일 기기에서만 생성. 키보드 입력 경로는 건드리지 않음) ──
+// 왼쪽: 조이스틱(이동·조준·아래=숙이기). 같은 방향 두 번 튕기면 대쉬, 위로 튕기면 점프.
+// 오른쪽: 마법 1~4 버튼. 입력은 H(키보드 컨트롤러)의 held / edge / spellQueue 에 그대로 넣는다.
+const TOUCH_MOBILE =
+  typeof matchMedia === `function` && matchMedia(`(pointer: coarse)`).matches && navigator.maxTouchPoints > 0;
+let touchCtl = null,
+  touchRoot = null;
+function attachTouchControls(ctl) {
+  touchCtl = ctl;
+  if (!TOUCH_MOBILE || touchRoot) return touchRoot;
+  const style = document.createElement(`style`);
+  style.textContent = `
+#touch-ui{position:fixed;inset:0;z-index:35;pointer-events:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#touch-ui .tj-zone{position:absolute;left:0;top:0;bottom:0;width:50%;pointer-events:auto;touch-action:none}
+#touch-ui .tj-base{position:absolute;left:0;top:0;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;background:#0a0f2c66;border:2px solid #96b4ff77;opacity:0;transition:opacity .12s;pointer-events:none}
+#touch-ui .tj-base.on{opacity:1}
+#touch-ui .tj-knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:#ffffff38;border:2px solid #ffffffb0;pointer-events:none}
+#touch-ui .tb-grid{position:absolute;right:max(16px,4vw);bottom:max(22px,4vh);display:grid;grid-template-columns:repeat(2,74px);gap:12px;pointer-events:auto}
+#touch-ui .tbtn{position:relative;width:74px;height:74px;padding:0;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;--keys:url(assets/img/4bd10c3b4a85.png);-webkit-tap-highlight-color:transparent;touch-action:none;transition:transform .06s,filter .06s}
+#touch-ui .tbtn::before{content:"";position:absolute;inset:4px;background:var(--keys) 0 0/400% 100% no-repeat;image-rendering:pixelated;pointer-events:none}
+#touch-ui .tbtn.tk-1::before{background-position:0 0}
+#touch-ui .tbtn.tk-2::before{background-position:33.3333% 0}
+#touch-ui .tbtn.tk-3::before{background-position:66.6667% 0}
+#touch-ui .tbtn.tk-4::before{background-position:100% 0}
+#touch-ui .tbtn.on{transform:scale(.92);filter:brightness(1.35);border-color:#ffffffd0}`;
+  document.head.appendChild(style);
+  const root = document.createElement(`div`);
+  root.id = `touch-ui`;
+  root.innerHTML = `<div class="tj-zone"><div class="tj-base"><div class="tj-knob"></div></div></div><div class="tb-grid">${[1, 2, 3, 4]
+    .map((n) => `<button class="tbtn tk-${n}" data-k="${n}" type="button" aria-label="${n}번 마법"></button>`)
+    .join(``)}</div>`;
+  document.body.appendChild(root);
+  touchRoot = root;
+  root.addEventListener(`contextmenu`, (e) => e.preventDefault());
+
+  const zone = root.querySelector(`.tj-zone`),
+    base = root.querySelector(`.tj-base`),
+    knob = root.querySelector(`.tj-knob`),
+    R = 56,
+    DEAD = 0.3,
+    FLICK = 0.8,
+    DOUBLE_MS = 450;
+  let jid = null,
+    ox = 0,
+    oy = 0,
+    nx = 0,
+    ny = 0,
+    armX = { l: true, r: true },
+    armUp = true,
+    last = { dir: 0, t: -1e9 };
+  const hold = (code, on) => (on ? touchCtl.held.add(code) : touchCtl.held.delete(code));
+  const clamp = (v) => Math.max(-1, Math.min(1, v));
+
+  function applyDir() {
+    hold(KM.left, nx < -DEAD);
+    hold(KM.right, nx > DEAD);
+    hold(KM.up, ny < -0.5);
+    hold(KM.down, ny > 0.5);
+    // 좌우 튕김 (중앙에서 밖으로 빠르게 밀었다가 중앙 복귀 시 재무장)
+    if (Math.abs(nx) < DEAD) armX = { l: true, r: true };
+    const dir = nx > FLICK && armX.r ? 1 : nx < -FLICK && armX.l ? -1 : 0;
+    if (dir) {
+      if (dir === 1) armX.r = false;
+      else armX.l = false;
+      const now = performance.now();
+      if (last.dir === dir && now - last.t < DOUBLE_MS) touchCtl.edge.add(KM.dash);
+      last = { dir, t: now };
+    }
+    // 위로 튕기면 점프 (중앙 복귀 시 재무장)
+    if (ny > -0.3) armUp = true;
+    if (ny < -FLICK && armUp) {
+      armUp = false;
+      touchCtl.edge.add(KM.jump);
+    }
+  }
+  function place(e) {
+    const dx = e.clientX - ox,
+      dy = e.clientY - oy,
+      d = Math.hypot(dx, dy) || 1,
+      k = Math.min(d, R) / d;
+    nx = clamp((dx * k) / R);
+    ny = clamp((dy * k) / R);
+    knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+    applyDir();
+  }
+  function release() {
+    jid = null;
+    nx = ny = 0;
+    armX = { l: true, r: true };
+    armUp = true;
+    base.classList.remove(`on`);
+    knob.style.transform = ``;
+    hold(KM.left, false);
+    hold(KM.right, false);
+    hold(KM.up, false);
+    hold(KM.down, false);
+  }
+  zone.addEventListener(`pointerdown`, (e) => {
+    if (jid !== null) return;
+    e.preventDefault();
+    jid = e.pointerId;
+    zone.setPointerCapture(jid);
+    ox = e.clientX;
+    oy = e.clientY;
+    base.style.left = `${ox}px`;
+    base.style.top = `${oy}px`;
+    base.classList.add(`on`);
+    knob.style.transform = ``;
+    nx = ny = 0;
+    armX = { l: true, r: true };
+    armUp = true;
+  });
+  zone.addEventListener(`pointermove`, (e) => {
+    if (e.pointerId !== jid) return;
+    e.preventDefault();
+    place(e);
+  });
+  const end = (e) => {
+    if (e.pointerId === jid) release();
+  };
+  zone.addEventListener(`pointerup`, end);
+  zone.addEventListener(`pointercancel`, end);
+  zone.addEventListener(`lostpointercapture`, end);
+
+  root.querySelectorAll(`.tbtn`).forEach((b) => {
+    const n = b.dataset.k;
+    b.addEventListener(`pointerdown`, (e) => {
+      e.preventDefault();
+      b.classList.add(`on`);
+      b.setPointerCapture(e.pointerId);
+      touchCtl.spellQueue.push(n);
+    });
+    const up = () => b.classList.remove(`on`);
+    b.addEventListener(`pointerup`, up);
+    b.addEventListener(`pointercancel`, up);
+    b.addEventListener(`lostpointercapture`, up);
+  });
+  return root;
+}
+
 function W(e, t, n) {
   return e < t ? Math.min(e + n, t) : Math.max(e - n, t);
 }
@@ -13908,6 +14048,7 @@ var Be = `
         ),
         (this.dummies = Ke.map((e) => new ae(this, { ...e, y: GROUND_Y - (e.floatHeight ?? 0) }))),
         (this.controls = new H()),
+        (attachTouchControls(this.controls)),
         (this.aimCtl = new J(this)),
         (this.caster = {
           cooldownOf: (e, t) => this.sim.cooldownOf(this.player.c, e, t),
