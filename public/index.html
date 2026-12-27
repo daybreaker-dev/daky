@@ -10587,6 +10587,11 @@ const RUNEAI = (() => {
           });
       }),
     );
+    offs.push(
+      sim.on("cast", (ev) => {
+        if (ev.caster === foe && !ev.stolen && ev.spell.id === "whiteFlag") S.ggWant = { until: sim.now + 3000 };
+      }),
+    );
     const recent = (sec, f) => {
       const t0 = sim.now - ms(sec);
       return S.foeCasts.filter((c) => c.t >= t0 && (!f || f(c))).length;
@@ -12104,8 +12109,19 @@ const RUNEAI = (() => {
         }
       }
       const alive = me.alive && foe.alive;
-      let moveX = alive ? S.moveX : 0,
-        dash = S.dash;
+      /* 상대가 백기(GG)를 쓰면 같이 GG를 쓰고 3초 동안 티배깅(0.25초마다 숙였다 일어남). 그동안 이동·점프·대시는 멈춤 */
+      if (S.ggWant && alive && !S.typing && now < S.ggWant.until) {
+        const gg = I.find((x) => x.id === "whiteFlag");
+        if (gg && ready(gg, now, false) && now >= me.spellLockUntil && me.mana >= cost(gg) && canCastNow()) {
+          startTyping(gg, now);
+          S.gg = { start: now, until: now + 3000 };
+          S.ggWant = null;
+        }
+      }
+      if (S.ggWant && now >= S.ggWant.until) S.ggWant = null;
+      const taunt = !!S.gg && now < S.gg.until;
+      let moveX = alive && !taunt ? S.moveX : 0,
+        dash = S.dash && !taunt;
       /* 검 변신 중: 마법 키는 모두 막혀 있으므로 찌르기(대시)만 씀. 사거리(150px) 안 앞쪽 상대에게 대시, 멀면 접근 */
       const sword = alive && sim.isSwordForm(me);
       if (sword) {
@@ -12120,9 +12136,12 @@ const RUNEAI = (() => {
       const ctl = {
         moveX,
         aimAxis: S.aimY || 0,
-        jump: S.jump,
+        jump: S.jump && !taunt,
         dash,
-        crouch: alive && now < S.crouchUntil && host.grounded(),
+        crouch:
+          alive &&
+          (now < S.crouchUntil || (taunt && Math.floor((now - S.gg.start) / 250) % 2 === 0)) &&
+          host.grounded(),
         key: null,
       };
       S.jump = false;
@@ -12157,6 +12176,7 @@ const RUNEAI = (() => {
       S.steal.clear();
       S.noJumpUntil = 0;
       S.crouchUntil = 0;
+      S.gg = S.ggWant = null;
       S.hop = null;
       S.pjAt = -9;
       S.myY = null;
