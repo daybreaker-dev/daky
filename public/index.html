@@ -126,7 +126,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     combo: `2113`,
     manaCost: 50,
     cooldown: 12,
-    duration: 11,
+    duration: 8,
     count: 6,
     damage: 8,
     speed: 1100,
@@ -137,7 +137,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     color: 0xdfe6f5,
     secret: true, // 새 마법은 발견해야 도감·가이드에 나타남
     ai: { skip: true },
-    desc: `쿠나이 6개가 머리 위에 부채꼴로 떠 있습니다. 대시할 때마다 1개씩 대시 방향으로 던지며, 다 던지면 더 쓸 수 없습니다. 떨어진 쿠나이는 바닥에 5초간 박혀 있습니다.`,
+    desc: `쿠나이 6개가 머리 위에 부채꼴로 떠 있습니다. 대시할 때마다 1개씩 대시 방향으로 던지며, 다 던지면 더 쓸 수 없습니다. 떨어진 쿠나이는 바닥에 8초간 박혀 있습니다.`,
   },
   {
     id: `kunaiWarp`,
@@ -8036,11 +8036,11 @@ const SIMCORE = (() => {
       this.emit("projectile:spawn", { proj: p });
       return p;
     },
-    /* 쿠나이 등 중력 발사체가 지형·장애물·바닥에 박힘. 박힌 자리는 5초 동안 기록 (비뢰신의 술 대상) */
+    /* 쿠나이 등 중력 발사체가 지형·장애물·바닥에 박힘. 박힌 자리는 8초 동안 기록 (비뢰신의 술 대상) */
     stickProjectile(p, x, y, obj = null) {
       p.x = x;
       p.y = y;
-      const stuck = { x, y, team: p.team, spellId: p.spellId, until: this.now + 5e3, obj, spell: p.spell, radius: p.radius, damage: p.damage, color: p.color, gravity: p.gravity };
+      const stuck = { x, y, team: p.team, spellId: p.spellId, until: this.now + 8e3, obj, spell: p.spell, radius: p.radius, damage: p.damage, color: p.color, gravity: p.gravity };
       (this.kunaiStuck ??= []).push(stuck);
       this.emit("projectile:stick", { proj: p, stuck });
       this.killProjectile(p);
