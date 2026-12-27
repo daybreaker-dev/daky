@@ -14503,7 +14503,16 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   #hud .hud-top,#hud.pvp .hud-top{top:322px;left:8px;right:8px}
 }
 </style>
-</head>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#070a24" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="SPELLCODE" />
+    <link rel="apple-touch-icon" href="assets/img/c508126a9711.png" />
+    <script>
+      if ("serviceWorker" in navigator)
+        window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    </script>
+  </head>
   <body>
     <div id="app">
       <div id="game"></div>

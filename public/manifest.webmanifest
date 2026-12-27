@@ -1,0 +1,23 @@
+{
+  "name": "SPELLCODE",
+  "short_name": "SPELLCODE",
+  "description": "4개 키를 조합해 마법을 쓰는 PvP 게임",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#070a24",
+  "theme_color": "#070a24",
+  "icons": [
+    {
+      "src": "assets/img/c508126a9711.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/img/86e777275b6f.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
