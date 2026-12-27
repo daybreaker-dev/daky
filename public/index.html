@@ -14512,6 +14512,13 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
       if ("serviceWorker" in navigator)
         window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
     </script>
+      <style id="rotate-hint-css">
+      #rotate-hint{display:none;position:fixed;inset:0;z-index:99999;background:#070a24;color:#e8eeff;flex-direction:column;align-items:center;justify-content:center;gap:18px;font:700 18px var(--font,system-ui),sans-serif;text-align:center}
+      #rotate-hint svg{width:72px;height:72px;animation:rotate-hint-spin 2.4s ease-in-out infinite}
+      @keyframes rotate-hint-spin{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+      @media (pointer:coarse) and (orientation:portrait){#rotate-hint{display:flex}}
+      @media (prefers-reduced-motion:reduce){#rotate-hint svg{animation:none}}
+    </style>
   </head>
   <body>
     <div id="app">
@@ -14804,5 +14811,6 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   if (visible()) document.body.classList.add(`start-open`);
 })();
 </script>
-</body>
+<div id="rotate-hint" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="#e8eeff" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h4" stroke-linecap="round"/></svg><div>가로 모드로 돌려 주세요</div></div>
+  </body>
 </html>

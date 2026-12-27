@@ -4,7 +4,7 @@
   "description": "4개 키를 조합해 마법을 쓰는 PvP 게임",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#070a24",
   "theme_color": "#070a24",
