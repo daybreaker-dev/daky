@@ -2154,36 +2154,40 @@ function se(e, t, n, r = 1) {
     .setDepth(_.projectile);
 }
 /* 쿠나이 그림: 날카로운 쪽이 +x (날 끝). 자루와 고리는 뒤쪽 */
-function drawKunai(g, s, col = 0xdfe6f5) {
-  g.clear();
-  g.fillStyle(col, 1).fillTriangle(20 * s, 0, -2 * s, -4 * s, -2 * s, 4 * s);
-  g.fillStyle(0x2a2f44, 1).fillRect(-13 * s, -1.5 * s, 12 * s, 3 * s);
-  g.lineStyle(2 * s, 0x2a2f44, 1).strokeCircle(-16 * s, 0, 4 * s);
-  return g;
+/* 쿠나이: 1px 도트 (한 글자 = 픽셀 하나, "." 은 투명, 숫자는 KUNAI_PAL 의 색 번호). 첨부 스프라이트 첫 그림을 48x12 로 옮긴 것 */
+const KUNAI_PAL = [0x2a2633, 0x4c4a5f, 0x63617c, 0xa197ac, 0xaacdd9, 0xeee3ce];
+const KUNAI_ROWS = [
+  ".............................343................",
+  "...........................211343334............",
+  "..........................111114544443555.......",
+  "...343..................211111125555544445544...",
+  ".2211123....35555555555511111111255554445554345.",
+  ".21...12.54545555555555511221121.222211111234...",
+  "31.....125535555355335350000000001111122345.....",
+  "22.....115353333.335553500000000121222335.......",
+  "12....31043333333333332500000000222333..........",
+  ".12...21...4433..........00000012334............",
+  ".102221.....................0003445.............",
+  "...000.......................025................",
+];
+function kunaiTexture(e) {
+  if (e.textures.exists(`kunaiDot`)) return;
+  const g = e.make.graphics({ x: 0, y: 0, add: !1 });
+  KUNAI_ROWS.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === `.`) continue;
+      g.fillStyle(KUNAI_PAL[+row[x]], 1).fillRect(x, y, 1, 1);
+    }
+  });
+  (g.generateTexture(`kunaiDot`, KUNAI_ROWS[0].length, KUNAI_ROWS.length), g.destroy());
 }
-/* 쿠나이 스프라이트 (첨부 스프라이트 시트의 첫 번째 그림만 사용, 검은 배경 투명 처리) */
-const KUNAI_SHEET = `assets/img/c7cc77b3f113.png`,
-  KUNAI_SCALE = 0.46; /* 원본 79px 폭 → 기존 쿠나이 크기(약 44px) */
-function ensureKunaiTex(scene) {
-  if (scene.textures.exists(`kunaiSprite`) || ensureKunaiTex.loading) return;
-  ensureKunaiTex.loading = true;
-  const im = new Image();
-  im.onload = () => {
-    try {
-      if (!scene.textures.exists(`kunaiSprite`)) scene.textures.addImage(`kunaiSprite`, im);
-    } catch (x) {}
-  };
-  im.src = KUNAI_SHEET;
+/* 쿠나이 한 개의 이미지 (크기 고정 1px 도트, 회전만 함) */
+function kunaiGfx(scene, depth) {
+  kunaiTexture(scene);
+  return scene.add.image(0, 0, `kunaiDot`).setDepth(depth);
 }
-/* 쿠나이 한 개의 시각 객체. 스프라이트가 아직 안 올라왔으면 기존 그래픽으로 대신 그림 */
-function kunaiGfx(scene, depth, s, col) {
-  if (scene.textures.exists(`kunaiSprite`))
-    return scene.add.image(0, 0, `kunaiSprite`).setDepth(depth).setScale(KUNAI_SCALE * s);
-  return drawKunai(scene.add.graphics().setDepth(depth), s, col);
-}
-function recolorKunai(g, s, col) {
-  if (g.setTint) g.setTint(col);
-  else drawKunai(g, s, col);
+function recolorKunai(img, col) {
+  img.setTint(col);
 }
 var ce = {
   fireball(e, t) {
@@ -2212,7 +2216,7 @@ var ce = {
   },
   kunai(e, t) {
     let n = t.scale,
-      g = kunaiGfx(e, _.projectile, 1.2 * n);
+      g = kunaiGfx(e, _.projectile);
     return {
       update() {
         (g.setPosition(t.x, t.y).setRotation(t.angle),
@@ -2221,7 +2225,7 @@ var ce = {
       impact: (e, r) => t.fx.iceImpact(e, r, n),
       fizzle: (e, n) => t.fx.burst(`iceShards`, e, n, 4),
       recolor(e) {
-        recolorKunai(g, 1.2 * n, e);
+        recolorKunai(g, e);
       },
       destroy: () => g.destroy(),
     };
@@ -10200,7 +10204,7 @@ function kunaiFire(sim, caster, dir) {
 }
 /* 남은 쿠나이만 머리 위 부채꼴에 그림. 다 던지면 버프가 지워져 그림도 사라짐 */
 function kunaiFx(scene, c, spell) {
-  const gs = Array.from({ length: spell.count }, () => kunaiGfx(scene, _.player + 1, 1.2));
+  const gs = Array.from({ length: spell.count }, () => kunaiGfx(scene, _.player + 1));
   scene.addEffect({
     update() {
       const b = c.buffs.map.get(`kunai`);
@@ -10217,7 +10221,7 @@ function kunaiFx(scene, c, spell) {
 }
 /* 바닥에 박힌 쿠나이: 5초 뒤 사라짐 (닿아도 피해 없음) */
 function kunaiStick(scene, p, stuck) {
-  const g = kunaiGfx(scene, _.projectile - 1, 1.2).setPosition(p.x, p.y).setRotation(p.angle),
+  const g = kunaiGfx(scene, _.projectile - 1).setPosition(p.x, p.y).setRotation(p.angle),
     t0 = scene.now;
   scene.addEffect({
     update(now) {
@@ -10231,7 +10235,7 @@ SIMCORE.registerKind(`kunai`, {
   handler: kunaiCast,
   view(sim, scene) {
     sim.on(`act`, (v) => v.action === `kunai` && kunaiFire(sim, v.caster, v.dir));
-    ensureKunaiTex(scene);
+    kunaiTexture(scene);
     sim.on(`kunai:start`, ({ caster, spell }) => kunaiFx(scene, caster, spell));
     sim.on(`projectile:stick`, ({ proj, stuck }) => proj.spellId === `kunai` && kunaiStick(scene, proj, stuck));
   },
