@@ -994,8 +994,15 @@ function attachTouchControls(ctl) {
   const DOUBLE_MS = 450,
     lastPress = { left: -1e9, right: -1e9 };
   /* 점프: 빈 화면 탭 */
-  root.querySelector(`.tap`).addEventListener(`pointerdown`, (e) => {
+  const tapEl = root.querySelector(`.tap`);
+  tapEl.addEventListener(`pointerdown`, (e) => {
     e.preventDefault();
+    /* 탭 아래의 HUD 버튼(도감·설정·나가기 등)은 대신 눌러 줌. 버튼이 없으면 점프 */
+    tapEl.style.pointerEvents = `none`;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    tapEl.style.pointerEvents = ``;
+    const btn = under?.closest?.(`button, a, [role="button"], input, select, textarea, label`);
+    if (btn && !btn.closest(`#touch-ui`) && !btn.disabled) return btn.click();
     touchCtl.edge.add(KM.jump);
   });
   /* 십자 버튼: 누르고 있는 동안 방향 유지. 좌/우는 빠르게 두 번 누르면 대쉬 */
@@ -4339,11 +4346,21 @@ function PvpHud(e, m) {
       let r = document.createElement(`div`);
       r.className = `guide pvp-result`;
       SFX?.matchEnd(win);
-      r.innerHTML = `<section class="panel guide-box"><h2 class="${win === !0 ? `win` : win === !1 ? `lose` : ``}">${win === !0 ? `승리!` : win === !1 ? `패배` : `결투 종료`}</h2><p class="res-score"><b>${m.score[m.side]}</b> : <b>${m.score[1 - m.side]}</b></p>${reason ? `<p class="res-why">${reason}</p>` : ``}<button class="res-ok">연습장으로 돌아가기</button></section>`;
+      r.innerHTML = `<section class="panel guide-box"><h2 class="${win === !0 ? `win` : win === !1 ? `lose` : ``}">${win === !0 ? `승리!` : win === !1 ? `패배` : `결투 종료`}</h2><p class="res-score"><b>${m.score[m.side]}</b> : <b>${m.score[1 - m.side]}</b></p>${reason ? `<p class="res-why">${reason}</p>` : ``}<div class="res-btns"><button class="res-again" type="button">다시 하기</button><button class="res-ok">연습장으로 돌아가기</button></div></section>`;
       (document.body.appendChild(r),
-        r.querySelector(`.res-ok`).addEventListener(`click`, () => location.reload()));
+        r.querySelector(`.res-ok`).addEventListener(`click`, () => location.reload()),
+        r.querySelector(`.res-again`).addEventListener(`click`, () => restartMatch(m)));
     },
   };
+}
+/** 다시 하기: 같은 모드(연습 AI 난이도 또는 같은 결투 코드)를 기억해 두고 페이지를 다시 불러오면, 로드 후 그대로 이어서 시작 */
+const RESTART_KEY = `spellcode.restart`;
+function restartMatch(m) {
+  const pending = m.practice ? { practice: m.scene?.aiLevel === `hard` ? `hard` : `easy` } : { code: m.code };
+  try {
+    sessionStorage.setItem(RESTART_KEY, JSON.stringify(pending));
+  } catch {}
+  location.reload();
 }
 /** 결투 진행: 연결 1개, 라운드 상태, 메시지 송수신 */
 class PvpMatch extends DuelMatch {
@@ -5090,6 +5107,22 @@ function DuelUI(e) {
     root.addEventListener(`mousedown`, (v) => {
       v.target === root && close();
     }));
+  /* 다시 하기로 다시 불러온 경우: 연습은 같은 난이도로, 결투는 같은 코드로 바로 다시 들어감 */
+  let pending = null;
+  try {
+    pending = JSON.parse(sessionStorage.getItem(RESTART_KEY) || `null`);
+    sessionStorage.removeItem(RESTART_KEY);
+  } catch {}
+  if (pending) {
+    /* 시작 메뉴에서 같은 모드를 누른 것과 같게 게임 화면을 먼저 열고, 장면이 준비되면 시작 */
+    document.querySelector(`.sm-item[data-key="${pending.practice ? `single` : `multi`}"]`)?.click();
+    const t = setInterval(() => {
+      if (!scn()) return;
+      clearInterval(t);
+      if (pending.practice) practice(pending.practice);
+      else if (pending.code) ((code.value = pending.code), join());
+    }, 150);
+  }
   btn.addEventListener(`click`, () => (root.hidden ? open() : close()));
 }
 class ThornView {
@@ -14429,6 +14462,10 @@ window.Rune = {
 .pvp-result .res-why{color:var(--muted);font-size:13px;margin:0 0 6px}
 .pvp-result .res-ok{margin-top:12px;font:700 14px var(--font);color:var(--text);cursor:pointer;background:#ffffff14;border:1px solid #ffffff2a;border-radius:8px;padding:10px 18px}
 .pvp-result .res-ok:hover{background:#ffffff29}
+.pvp-result .res-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px}
+.pvp-result .res-btns .res-ok{margin:0}
+.pvp-result .res-again{font:700 14px var(--font);color:var(--text);cursor:pointer;background:#7b5cff3d;border:1px solid #b9a6ff88;border-radius:8px;padding:8px 14px}
+.pvp-result .res-again:hover{background:#7b5cff66}
 body.pvp .settings-panel [data-tg]{opacity:.35;pointer-events:none}
 
 .pause-box{width:min(340px,100%)!important;text-align:center;padding:22px 20px}
@@ -14488,8 +14525,10 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   /* 슬롯 제거: 모바일은 우하단 1~4 버튼으로 마법 입력 */
   #hud .hud-bottom .slots-frame{display:none!important}
   /* 마법 가이드 등 메뉴는 우측 상단에 항상 표시 (대결 중 숨김 규칙 무효화) */
-  #hud .hud-menu,#hud.pvp .hud-menu{display:flex!important;top:8px;right:8px;gap:6px}
-  #hud .hud-menu .menu-btn img{width:38px}
+  #hud .hud-menu,#hud.pvp .hud-menu{display:flex!important;top:8px;right:8px;gap:8px}
+  #hud .hud-menu .menu-btn{min-width:54px;min-height:54px;display:flex;align-items:center;justify-content:center}
+  #hud .hud-menu .menu-btn img{width:54px}
+  .pvp-result .res-again,.pvp-result .res-ok{min-height:48px;padding:12px 22px;font-size:17px}
   #hud .hud-menu .menu-btn[data-menu="duel"]{display:none!important}
 }
 @media (pointer:coarse) and (orientation:landscape){
