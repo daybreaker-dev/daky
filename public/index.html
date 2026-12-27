@@ -126,7 +126,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     combo: `2113`,
     manaCost: 50,
     cooldown: 12,
-    duration: 8,
+    duration: 11,
     count: 6,
     damage: 8,
     speed: 1100,
@@ -10129,7 +10129,7 @@ function kunaiWarpPlan(sim, caster) {
   }
   const hh = caster.y - from.y; // 중심에서 발끝까지 거리 유지
   const spot = warpSpot(sim, caster, best.x, best.y + hh);
-  return spot && { from, spot };
+  return spot && { from, spot, target: best };
 }
 /* 쿠나이가 없거나 몸이 들어갈 자리가 없으면 취소 (cast 에서 마나 부족과 같은 판정) */
 function kunaiWarpCast(sim, { caster }) {
@@ -10137,6 +10137,13 @@ function kunaiWarpCast(sim, { caster }) {
   if (!plan) return;
   caster.x = plan.spot.x;
   caster.y = plan.spot.y;
+  /* 순간이동에 쓴 쿠나이는 사라짐: 날아가던 것은 제거, 박혀 있던 것은 기록에서 빼고 그림도 지움 */
+  const used = plan.target;
+  if (used.alive !== undefined) sim.killProjectile(used);
+  else {
+    used.released = !0;
+    sim.kunaiStuck = (sim.kunaiStuck ?? []).filter((k) => k !== used);
+  }
   /* 화면의 캐릭터는 뷰 좌표가 기준(매 틱 c.x 로 복사)이라 뷰와 물리 몸체도 함께 옮김 */
   const v = caster.view;
   if (v?.sprite) {
