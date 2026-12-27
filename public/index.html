@@ -2,7 +2,7 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>SPELLCODE</title>
     <script src="fifth.js" async></script>
     <script type="module">
@@ -14482,6 +14482,9 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
 <style id="mobile-ui-css">
 /* 모바일(터치 기기) 전용 레이아웃. 데스크톱 스타일은 건드리지 않음 */
 @media (pointer:coarse){
+  /* 확대 방지: 두 손가락 확대·더블탭 확대를 끄고, 게임 화면이 스크롤·확대되지 않게 함 */
+  html,body{touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  canvas{touch-action:none}
   /* 슬롯 제거: 모바일은 우하단 1~4 버튼으로 마법 입력 */
   #hud .hud-bottom .slots-frame{display:none!important}
   /* 마법 가이드 등 메뉴는 우측 상단에 항상 표시 (대결 중 숨김 규칙 무효화) */
@@ -14510,6 +14513,12 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
     <script>
       if ("serviceWorker" in navigator)
         window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+      if (matchMedia("(pointer: coarse)").matches) {
+        /* 확대 방지 (iOS 사파리 핀치 제스처 + 여러 손가락 이동 차단) */
+        ["gesturestart", "gesturechange", "gestureend"].forEach((t) =>
+          document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+        document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+      }
     </script>
       <style id="rotate-hint-css">
       #rotate-hint{display:none;position:fixed;inset:0;z-index:99999;background:#070a24;color:#e8eeff;flex-direction:column;align-items:center;justify-content:center;gap:18px;font:700 18px var(--font,system-ui),sans-serif;text-align:center}
