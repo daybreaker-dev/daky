@@ -2219,8 +2219,7 @@ var ce = {
       g = kunaiGfx(e, _.projectile);
     return {
       update() {
-        (g.setPosition(t.x, t.y).setRotation(t.angle),
-          t.fx.trail(`iceTrail`, t.x - t.dirX * 16 + (Math.random() - 0.5) * 6, t.y - t.dirY * 16, 1));
+        g.setPosition(t.x, t.y).setRotation(t.angle);
       },
       impact: (e, r) => t.fx.iceImpact(e, r, n),
       fizzle: (e, n) => t.fx.burst(`iceShards`, e, n, 4),
