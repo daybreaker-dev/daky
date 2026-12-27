@@ -122,8 +122,8 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     name: `쿠나이`,
     category: `attack`,
     kind: `kunai`,
-    attr: `1`,
-    combo: `1213`,
+    attr: `2`,
+    combo: `2113`,
     manaCost: 50,
     cooldown: 12,
     duration: 8,
@@ -144,8 +144,8 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     name: `비뢰신의 술`,
     category: `defense`,
     kind: `kunaiWarp`,
-    attr: `3`,
-    combo: `4323`,
+    attr: `2`,
+    combo: `42113`,
     manaCost: 10,
     cooldown: 0,
     color: 0xffe14a,
@@ -9914,6 +9914,30 @@ SIMCORE.registerKind(`redLance`, {
   },
 });
 SIMCORE.registerKind(`redSeal`, { handler: redFollow });
+/* 순간이동할 자리: 목표 발끝 위치에서 가장 가까운, 몸이 지형·장애물과 겹치지 않는 자리. 없으면 null */
+function warpSpot(sim, caster, tx, ty) {
+  const hr = caster.hitRect(),
+    ox = hr.x - caster.x,
+    oy = hr.y - caster.y,
+    blockers = [...sim.solids, ...sim.solidObjects(`move`).map((o) => o.getRect())];
+  const free = (x, y) => {
+    const L = x + ox,
+      T = y + oy,
+      R = L + hr.w,
+      B = T + hr.h;
+    return blockers.every((b) => R <= b.x || L >= b.x + b.w || B <= b.y || T >= b.y + b.h);
+  };
+  let best = null,
+    bd = Infinity;
+  for (let dy = 0; dy <= 200; dy += 6)
+    for (let dx = -120; dx <= 120; dx += 6) {
+      const x = tx + dx,
+        y = ty - dy,
+        d = Math.hypot(dx, dy);
+      if (d < bd && free(x, y)) ((bd = d), (best = { x, y }));
+    }
+  return best;
+}
 /* 비뢰신의 술: 내 쿠나이(날아가는 것 + 박힌 것) 중 가장 가까운 것의 자리로 순간이동. 쿠나이가 없으면 아무 일도 없음 */
 function kunaiWarpCast(sim, { caster }) {
   const cands = [];
@@ -9928,8 +9952,10 @@ function kunaiWarpCast(sim, { caster }) {
     if (d < bd) ((bd = d), (best = k));
   }
   const hh = caster.y - from.y; // 중심에서 발끝까지 거리 유지
-  caster.x = best.x;
-  caster.y = best.y + hh;
+  const spot = warpSpot(sim, caster, best.x, best.y + hh);
+  if (!spot) return; // 쿠나이 주변에 몸이 들어갈 자리가 없으면 취소 (마나만 듦)
+  caster.x = spot.x;
+  caster.y = spot.y;
   /* 화면의 캐릭터는 뷰 좌표가 기준(매 틱 c.x 로 복사)이라 뷰와 물리 몸체도 함께 옮김 */
   const v = caster.view;
   if (v?.sprite) {
