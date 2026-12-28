@@ -953,19 +953,19 @@ function attachTouchControls(ctl) {
   style.textContent = `
 #touch-ui{position:fixed;inset:0;z-index:35;pointer-events:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #touch-ui .tap{position:absolute;inset:0;pointer-events:auto;touch-action:none}
-#touch-ui .dpad{position:absolute;left:max(14px,3vw);bottom:max(20px,4vh);display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,58px);gap:6px;pointer-events:auto;z-index:1}
-#touch-ui .dbtn{width:58px;height:58px;padding:0;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .06s,filter .06s}
-#touch-ui .dbtn svg{width:24px;height:24px;pointer-events:none}
+#touch-ui .dpad{position:absolute;left:max(14px,3vw);bottom:max(20px,4vh);display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(2,46px);gap:5px;pointer-events:auto;z-index:1}
+#touch-ui .dbtn{width:46px;height:46px;padding:0;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .06s,filter .06s}
+#touch-ui .dbtn svg{width:18px;height:18px;pointer-events:none}
 #touch-ui .d-up{grid-column:2;grid-row:1}
 #touch-ui .d-left{grid-column:1;grid-row:2}
 #touch-ui .d-right{grid-column:3;grid-row:2}
-#touch-ui .d-down{grid-column:2;grid-row:3}
+#touch-ui .d-down{grid-column:2;grid-row:2}
 #touch-ui .d-left svg{transform:rotate(-90deg)}
 #touch-ui .d-right svg{transform:rotate(90deg)}
 #touch-ui .d-down svg{transform:rotate(180deg)}
 #touch-ui .dbtn.on{transform:scale(.92);filter:brightness(1.35);border-color:#ffffffd0}
-#touch-ui .tb-grid{position:absolute;right:max(16px,4vw);bottom:max(22px,4vh);display:grid;grid-template-columns:repeat(2,74px);gap:12px;pointer-events:auto;z-index:1}
-#touch-ui .tbtn{position:relative;width:74px;height:74px;padding:0;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;--keys:url(assets/img/4bd10c3b4a85.png);-webkit-tap-highlight-color:transparent;touch-action:none;transition:transform .06s,filter .06s}
+#touch-ui .tb-grid{position:absolute;right:max(16px,4vw);bottom:max(22px,4vh);display:grid;grid-template-columns:repeat(2,56px);gap:8px;pointer-events:auto;z-index:1}
+#touch-ui .tbtn{position:relative;width:56px;height:56px;padding:0;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;--keys:url(assets/img/4bd10c3b4a85.png);-webkit-tap-highlight-color:transparent;touch-action:none;transition:transform .06s,filter .06s}
 #touch-ui .tbtn::before{content:"";position:absolute;inset:4px;background:var(--keys) 0 0/400% 100% no-repeat;image-rendering:pixelated;pointer-events:none}
 #touch-ui .tbtn.tk-1::before{background-position:0 0}
 #touch-ui .tbtn.tk-2::before{background-position:33.3333% 0}
@@ -14538,14 +14538,20 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   #hud .hud-bottom .slots-frame{display:none!important}
   /* 마법 가이드 등 메뉴는 우측 상단에 항상 표시 (대결 중 숨김 규칙 무효화) */
   #hud .hud-menu,#hud.pvp .hud-menu{display:flex!important;top:8px;right:8px;gap:8px}
-  #hud .hud-menu .menu-btn{min-width:54px;min-height:54px;display:flex;align-items:center;justify-content:center}
-  #hud .hud-menu .menu-btn img{width:54px}
+  #hud .hud-menu .menu-btn{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}
+  #hud .hud-menu .menu-btn img{width:44px}
   .pvp-result .res-again,.pvp-result .res-ok{min-height:48px;padding:12px 22px;font-size:17px}
   #hud .hud-menu .menu-btn[data-menu="duel"]{display:none!important}
 }
 @media (pointer:coarse) and (orientation:landscape){
   #hud .hud-top,#hud.pvp .hud-top{left:300px;right:220px;top:14px}
   #hud .hud-foe{top:56px;right:8px;zoom:.62;width:450px}
+  /* 체력·마나 바: 가로 화면 폰에서 데스크톱 크기(450px)는 너무 큼. 0.6배로 줄여 글자가 읽히게 함 (zoom 은 top/left 도 줄어서 1/zoom 배 값) */
+  #hud .hud-left{zoom:.6;top:24px;left:24px}
+  /* 시작 메뉴 글자: 낮은 화면 높이에서 제목과 겹치지 않게 줄임 */
+  #start-menu .sm-item{font-size:22px}
+  /* 도감·설정·가이드 창: 가로 화면 폰 높이에서 화면을 거의 다 덮으므로 0.8배 */
+  .guide-box{zoom:.8}
 }
 @media (pointer:coarse) and (orientation:portrait){
   /* 세로: 라운드 점수 → 내 상태 → 상대 상태 → 로그 순으로 쌓기 */
