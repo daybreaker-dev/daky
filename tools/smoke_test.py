@@ -246,7 +246,7 @@ def fullscreen_tests(b, url, res):
 
 
 def hud_log_tests(b, url, res):
-    """상단 가운데 기록은 훈련장에서만 보이지 않고, 연습 모드와 결투에서는 보여야 한다."""
+    """상단 가운데 기록은 훈련장에서만 보여야 하고, 연습 모드와 결투에서는 보이지 않아야 한다."""
     def log_lines(pg):
         return pg.evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)")
 
@@ -257,7 +257,7 @@ def hud_log_tests(b, url, res):
     pg.evaluate("() => document.querySelector('.sm-item[data-key=\"training\"]').click()")
     scene_ready(pg)
     pg.evaluate("() => window.Rune.scene().hud.log('훈련장 기록 probe')")
-    res.check("기록: 훈련장에서는 상단 기록이 보이지 않음", "훈련장 기록 probe" not in log_lines(pg), str(log_lines(pg))[:80])
+    res.check("기록: 훈련장에서는 상단 기록이 보임", "훈련장 기록 probe" in log_lines(pg), str(log_lines(pg))[:80])
     ctx.close()
 
     ctx = b.new_context(viewport={"width": 1280, "height": 720})
@@ -270,7 +270,7 @@ def hud_log_tests(b, url, res):
     scene_ready(pg)
     pg.wait_for_timeout(800)
     pg.evaluate("() => window.Rune.scene().hud.log('연습 기록 probe')")
-    res.check("기록: 연습 모드에서는 상단 기록이 보임", "연습 기록 probe" in log_lines(pg), str(log_lines(pg))[:80])
+    res.check("기록: 연습 모드에서는 상단 기록이 보이지 않음", "연습 기록 probe" not in log_lines(pg), str(log_lines(pg))[:80])
     ctx.close()
 
 
@@ -485,8 +485,8 @@ def run_multi(res):
                 if both_scene:
                     exchange_tests(pages, res)
                     pages[0].evaluate("() => window.Rune.scene().hud.log('결투 기록 probe')")
-                    res.check("기록: 결투에서도 상단 기록이 보임",
-                              "결투 기록 probe" in pages[0].evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)"))
+                    res.check("기록: 결투에서는 상단 기록이 보이지 않음",
+                              "결투 기록 probe" not in pages[0].evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)"))
                     # 결투를 나간 뒤 A 화면의 게임 window 리스너가 입장 전 수준으로 돌아오는지 (PvP 리스너 누수 검사)
                     exit_ok = exit_to_menu(pages[0])
                     pages[0].wait_for_timeout(500)
