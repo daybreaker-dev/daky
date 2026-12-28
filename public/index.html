@@ -14085,6 +14085,9 @@ var Be = `
         (this.dummies = Ke.map((e) => new ae(this, { ...e, y: GROUND_Y - (e.floatHeight ?? 0) }))),
         (this.controls = new H()),
         (attachTouchControls(this.controls)),
+        /* 장면이 닫히면 키보드·창 리스너를 떼어 냄. 안 떼면 훈련장을 드나들 때마다 window 리스너가 쌓임 */
+        this.events.once(`shutdown`, () => this.controls?.destroy()),
+        this.events.once(`destroy`, () => this.controls?.destroy()),
         (this.aimCtl = new J(this)),
         (this.caster = {
           cooldownOf: (e, t) => this.sim.cooldownOf(this.player.c, e, t),
