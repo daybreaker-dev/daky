@@ -953,9 +953,9 @@ function attachTouchControls(ctl) {
   style.textContent = `
 #touch-ui{position:fixed;inset:0;z-index:35;pointer-events:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #touch-ui .tap{position:absolute;inset:0;pointer-events:auto;touch-action:none}
-#touch-ui .dpad{position:absolute;left:max(14px,3vw);bottom:max(20px,4vh);display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(2,46px);gap:5px;pointer-events:auto;z-index:1}
-#touch-ui .dbtn{width:46px;height:46px;padding:0;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .06s,filter .06s}
-#touch-ui .dbtn svg{width:18px;height:18px;pointer-events:none}
+#touch-ui .dpad{position:absolute;left:max(14px,3vw);bottom:max(20px,4vh);display:grid;grid-template-columns:repeat(3,55px);grid-template-rows:repeat(2,55px);gap:6px;pointer-events:auto;z-index:1}
+#touch-ui .dbtn{width:55px;height:55px;padding:0;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff40;border-radius:14px;background:#0a0f2ca6;touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .06s,filter .06s}
+#touch-ui .dbtn svg{width:22px;height:22px;pointer-events:none}
 #touch-ui .d-up{grid-column:2;grid-row:1}
 #touch-ui .d-left{grid-column:1;grid-row:2}
 #touch-ui .d-right{grid-column:3;grid-row:2}
@@ -14558,6 +14558,10 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   #start-menu .sm-item{font-size:clamp(16px,4.4vh,20px)}
   /* 도감·설정·가이드 창: 가로 화면 폰 높이에서 화면을 거의 다 덮으므로 0.8배 */
   .guide-box{zoom:.8}
+  /* 시작 카운트다운과 점수판: 가로 화면 폰에서 줄임 */
+  .pvp-banner{font-size:34px}
+  .pvp-banner small{font-size:52px}
+  .pvp-score{transform:translateX(-50%) scale(.7)}
 }
 @media (pointer:coarse) and (orientation:portrait){
   /* 세로: 라운드 점수 → 내 상태 → 상대 상태 → 로그 순으로 쌓기 */
