@@ -86,13 +86,25 @@ def hold(pg, key, ms):
     pg.wait_for_timeout(150)
 
 
-def window_listener_count(cdp, expr):
-    res = cdp.send("Runtime.evaluate", {"expression": expr, "objectGroup": "smoke"})
-    oid = res["result"].get("objectId")
-    if not oid:
-        return None
-    lst = cdp.send("DOMDebugger.getEventListeners", {"objectId": oid, "depth": 0})
-    return len(lst["listeners"])
+# 게임이 등록한 리스너 수만 센다. Playwright 가 조작 검사용으로 붙이는 리스너
+# (타입이 __playwright 로 시작하거나 _hitTargetInterceptor 를 쓰는 것)는 뺀다.
+GAME_LISTENERS_JS = """(() => {
+  const count = (tgt) => {
+    let n = 0;
+    for (const [t, arr] of Object.entries(getEventListeners(tgt))) for (const l of arr) {
+      if (t.startsWith('__playwright') || l.listener.toString().includes('_hitTargetInterceptor')) continue;
+      n++;
+    }
+    return n;
+  };
+  return { window: count(window), document: count(document) };
+})()"""
+
+
+def game_listener_count(cdp, target="window"):
+    res = cdp.send("Runtime.evaluate", {"expression": GAME_LISTENERS_JS, "includeCommandLineAPI": True, "returnByValue": True})
+    val = res.get("result", {}).get("value")
+    return None if not val else val[target]
 
 
 def menu_visible(pg):
@@ -271,17 +283,18 @@ def run(url, res):
         # 4. 나가기 → 시작 메뉴
         res.check("나가기: 시작 메뉴로 돌아옴", exit_to_menu(pg))
 
-        # 5. 리스너 누수 측정 (INFO): 훈련장을 5번 들어갔다 나올 때 window 리스너 수 변화
+        # 5. 리스너 누수 검사: 훈련장을 5번 들어갔다 나올 때 게임이 붙인 window 리스너 수가 그대로인지
         cdp = ctx.new_cdp_session(pg)
         loop_errors_before = len(errors)
-        base = window_listener_count(cdp, "window")
+        base = game_listener_count(cdp, "window")
         for _ in range(5):
             pg.click('.sm-item[data-key="training"]')
             scene_ready(pg)
             exit_to_menu(pg)
-        after = window_listener_count(cdp, "window")
+        after = game_listener_count(cdp, "window")
         delta = None if base is None or after is None else after - base
-        res.info("리스너: window 리스너 수 (훈련장 5회 왕복 전후)", f"before={base} after={after} delta={delta}")
+        res.check("훈련장 5회 왕복 뒤 게임 window 리스너 증가 없음 (수정 전 +15)", delta == 0,
+                  f"before={base} after={after} delta={delta}")
         res.check("훈련장 5회 왕복 뒤 예외 없음", len(errors) == loop_errors_before,
                   "; ".join(errors[loop_errors_before:][:2]))
 
@@ -298,6 +311,58 @@ def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+WS_RECORD_JS = """
+(() => {
+  const Orig = window.WebSocket;
+  window.__wsIn = [];
+  function Recorded(url, protocols) {
+    const ws = protocols === undefined ? new Orig(url) : new Orig(url, protocols);
+    ws.addEventListener('message', (ev) => { try { window.__wsIn.push(JSON.parse(ev.data)); } catch (e) {} });
+    return ws;
+  }
+  Recorded.prototype = Orig.prototype;
+  Recorded.CONNECTING = 0; Recorded.OPEN = 1; Recorded.CLOSING = 2; Recorded.CLOSED = 3;
+  window.WebSocket = Recorded;
+})();
+"""
+
+
+def received(pg, t=None):
+    return pg.evaluate("(t) => window.__wsIn.filter(m => !t || m.t === t)", t)
+
+
+def exchange_tests(pages, res):
+    """A(첫 번째 화면)의 움직임·시전이 B(두 번째 화면)에게 전달되는지 본다."""
+    a, b_ = pages
+    a.wait_for_timeout(3500)  # 카운트다운이 끝나 라운드가 열릴 때까지 기다림
+    a.focus("body")
+    # 1) 위치 전달: A가 오른쪽으로 움직이면 B가 받는 A의 st.x 가 늘어난다
+    n0 = len(received(b_, "st"))
+    hold(a, "KeyD", 800)
+    a.wait_for_timeout(300)
+    xs = [m["x"] for m in received(b_, "st")[n0:]]
+    span = (max(xs) - min(xs)) if xs else 0
+    res.check("교환: A 이동이 B 화면의 A 위치에 반영 (st.x 변화 > 20)", len(xs) > 0 and span > 20,
+              f"st 수신 {len(xs)}개, x 범위 {span:.0f}")
+
+    # 2) 시전 전달: A가 백기(1221)를 쓰면 B가 cast(s=whiteFlag)를 받고, B 화면의 A 마나가 줄어든다
+    mp_before = [m["mp"] for m in received(b_, "st")][-1:] or [None]
+    cast(a, "1221")
+    a.wait_for_timeout(600)
+    casts = [m for m in received(b_, "cast") if m.get("s") == "whiteFlag"]
+    res.check("교환: A 백기 시전이 B에게 cast 로 전달", len(casts) > 0, f"cast 수신 {len(casts)}개")
+    # B 화면이 받은 A 의 마나(st.mp)는 시전 뒤 내려가야 하고, 지금 A 본인의 실제 마나와 맞아야 한다
+    st_after = [m["mp"] for m in received(b_, "st")[-40:]]
+    mp_low = min(st_after) if st_after else None
+    a_mana = a.evaluate("() => window.Rune.scene().player.c.mana")
+    mp_now = st_after[-1] if st_after else None
+    ok_drop = mp_before[0] is not None and mp_low is not None and mp_low <= mp_before[0] - 4
+    res.check("교환: B 화면의 A 마나 표시가 시전 후 내려감 (st.mp 최저 기준)", ok_drop,
+              f"시전 전 {mp_before[0]}, 시전 후 최저 {mp_low}")
+    res.check("교환: B 화면의 A 마나 표시가 A 본인 마나와 일치 (±4)",
+              mp_now is not None and abs(mp_now - a_mana) <= 4, f"B가 본 값 {mp_now}, A 실제 {a_mana:.1f}")
 
 
 def run_multi(res):
@@ -331,12 +396,19 @@ def run_multi(res):
             pages = []
             for _ in range(2):
                 ctx = b.new_context(viewport={"width": 1280, "height": 720})
+                ctx.add_init_script(WS_RECORD_JS)
                 pg = ctx.new_page()
                 pg.goto(base, wait_until="load", timeout=60000)
                 pg.wait_for_timeout(1500)
+                if not pages:
+                    cdp_a = ctx.new_cdp_session(pg)
+                    # 첫 입력이 들어오면 오디오 잠금 해제용 window 리스너(unlock)가 스스로 떼어진다. 그 뒤에 기준값을 잡는다.
+                    pg.keyboard.press("Control")
+                    pg.wait_for_timeout(200)
+                    base_win = game_listener_count(cdp_a, "window")
                 pg.click('.sm-item[data-key="multi"]')
                 pg.wait_for_selector(".duel-code", state="visible", timeout=10000)
-                pg.evaluate("() => { window.__matchStart = 0; window.addEventListener('rune:match-start', () => window.__matchStart++); }")
+                pg.evaluate("() => { window.__matchStart = 0; window.__onMatchStart = () => window.__matchStart++; window.addEventListener('rune:match-start', window.__onMatchStart); }")
                 pg.fill(".duel-code", code)
                 pg.click(".duel-go")
                 pages.append(pg)
@@ -351,6 +423,16 @@ def run_multi(res):
                 pages[0].wait_for_timeout(1000)
                 both_scene = all(pg.evaluate("() => { const s = window.Rune.scene(); return !!(s && s.pvp); }") for pg in pages)
                 res.check("멀티: 두 화면 모두 결투 상태 생성", both_scene)
+                if both_scene:
+                    exchange_tests(pages, res)
+                    # 결투를 나간 뒤 A 화면의 게임 window 리스너가 입장 전 수준으로 돌아오는지 (PvP 리스너 누수 검사)
+                    exit_ok = exit_to_menu(pages[0])
+                    pages[0].wait_for_timeout(500)
+                    pages[0].evaluate("() => window.removeEventListener('rune:match-start', window.__onMatchStart)")
+                    after_win = game_listener_count(cdp_a, "window")
+                    res.check("멀티: 결투 나간 뒤 게임 window 리스너가 입장 전 수준으로 돌아옴",
+                              exit_ok and after_win == base_win,
+                              f"before={base_win} after={after_win} menu={exit_ok}")
             b.close()
     finally:
         srv.terminate()
