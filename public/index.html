@@ -14576,6 +14576,18 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
           if (now - lastTapEnd < 350 && !e.target.closest("input, textarea, select")) e.preventDefault();
           lastTapEnd = now;
         }, { passive: false });
+        /* 전체화면: 브라우저는 사용자 입력 안에서만 전체화면을 허용하므로, 탭할 때 아직 전체화면이 아니면 요청.
+           iOS 사파리는 페이지 전체화면 API가 없어서 홈 화면에 추가해 실행해야 전체화면으로 보임 (apple-mobile-web-app-capable) */
+        const goFullscreen = () => {
+          const el = document.documentElement;
+          const req = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (!req || document.fullscreenElement || document.webkitFullscreenElement) return;
+          try {
+            const p = req.call(el, { navigationUI: "hide" });
+            if (p && p.catch) p.catch(() => {});
+          } catch (_) {}
+        };
+        document.addEventListener("pointerdown", goFullscreen, { passive: true });
       }
     </script>
       <style id="rotate-hint-css">

@@ -221,6 +221,30 @@ def magic_tests(b, url, res):
         ctx.close()
 
 
+def fullscreen_tests(b, url, res):
+    """전체화면 요청은 사용자 입력(탭) 안에서만 일어나야 한다. 모바일 에뮬레이션에서는 탭 뒤 전체화면이 되고,
+    마우스만 있는 데스크톱에서는 클릭해도 전체화면을 요청하지 않아야 한다."""
+    ctx = b.new_context(viewport={"width": 844, "height": 390}, is_mobile=True, has_touch=True)
+    pg = ctx.new_page()
+    pg.goto(url, wait_until="load")
+    pg.wait_for_timeout(1500)
+    coarse = pg.evaluate("() => matchMedia('(pointer: coarse)').matches")
+    res.check("전체화면: 모바일 에뮬레이션은 coarse 포인터", coarse)
+    pg.touchscreen.tap(420, 200)
+    pg.wait_for_timeout(800)
+    res.check("전체화면: 모바일에서 첫 탭 뒤 전체화면", pg.evaluate("() => !!document.fullscreenElement"))
+    ctx.close()
+    ctx = b.new_context(viewport={"width": 1280, "height": 720})
+    pg = ctx.new_page()
+    pg.goto(url, wait_until="load")
+    pg.wait_for_timeout(1500)
+    pg.mouse.click(600, 300)
+    pg.wait_for_timeout(500)
+    res.check("전체화면: 데스크톱 마우스 클릭에서는 전체화면 요청 안 함",
+              not pg.evaluate("() => !!document.fullscreenElement"))
+    ctx.close()
+
+
 def run(url, res):
     errors = []
     with sync_playwright() as p:
@@ -303,6 +327,9 @@ def run(url, res):
         magic_tests(b, url, res)
         res.check("마법 검사 동안 페이지 예외 없음", len(errors) == magic_errors_before,
                   "; ".join(errors[magic_errors_before:][:2]))
+
+        # 8. 전체화면: 모바일(터치) 화면을 탭하면 전체화면, 데스크톱 마우스 클릭에서는 요청하지 않음
+        fullscreen_tests(b, url, res)
 
         b.close()
 
