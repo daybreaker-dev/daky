@@ -10503,12 +10503,28 @@ class FlameView {
     ((this.scene = scene), (this.o = o), (this.alive = !0));
     this.t0 = scene.time.now;
     this.g = scene.add.graphics().setDepth(_.fx + 1).setBlendMode(l.default.BlendModes.ADD);
+    /* 빛: 화염탄과 같은 방식(부드러운 빛 그림 + 덧셈 혼합). 지팡이 끝에 세 겹, 불길 몸통 가운데에 넓은 빛 하나 */
+    this.lights = [
+      [0xff7a1a, 1.6, 0.5], // 바깥 주황
+      [0xffd070, 0.8, 0.6], // 안쪽 노랑
+      [0xffffff, 0.35, 0.5], // 흰 심지
+      [0xff7a1a, 2.4, 0.2], // 불길 몸통을 비추는 넓은 빛
+    ].map(([c, s, a]) =>
+      scene.add
+        .image(0, 0, `glow`)
+        .setTint(c)
+        .setScale(s)
+        .setAlpha(a)
+        .setBlendMode(l.default.BlendModes.ADD)
+        .setDepth(_.fx + 2),
+    );
   }
   update() {
     const o = this.o;
     if (!o.active || !this.alive) {
       this.alive = !1;
       this.g.destroy();
+      this.lights.forEach((s) => s.destroy());
       return !1;
     }
     const C = FLAME_CELL_PX,
