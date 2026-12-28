@@ -108,6 +108,107 @@ def exit_to_menu(pg):
     return menu_visible(pg)
 
 
+# 마법 검사: 기대값은 소스의 마법 정의(combo · manaCost · cooldown · duration)에서 옮겨 적었다.
+# 키 대응: 주문 키 s1..s4 = J K L I, 조합 숫자 1..4 와 같은 순서 (applyB 의 KM.s1..s4 -> '1'..'4').
+SPELL_KEY = {"1": "KeyJ", "2": "KeyK", "3": "KeyL", "4": "KeyI"}
+
+
+def tap(pg, keys, gap_ms=120):
+    for k in keys:
+        pg.keyboard.press(k)
+        pg.wait_for_timeout(gap_ms)
+
+
+def cast(pg, combo, gap_ms=120):
+    tap(pg, [SPELL_KEY[d] for d in combo], gap_ms)
+
+
+def mana(pg):
+    return pg.evaluate("() => window.Rune.scene().player.c.mana")
+
+
+def buff_ids(pg):
+    return pg.evaluate("() => [...window.Rune.scene().player.c.buffs.map.keys()]")
+
+
+def sim_now(pg):
+    """게임 내부 시계(ms). 헤드리스에서는 벽시계보다 느리게 가므로 지속·쿨타임은 이 값으로 잰다."""
+    return pg.evaluate("() => window.Rune.scene().sim.now")
+
+
+def cd_end(pg, spell_id):
+    """쿨타임 종료 시각(게임 시계 ms). cooldownEnd 는 Map 이고 키는 spell.cdGroup ?? spell.id."""
+    return pg.evaluate("(id) => { const m = window.Rune.scene().player.c.cooldownEnd; return m.has(id) ? m.get(id) : null; }", spell_id)
+
+
+def fresh_training(b, url):
+    ctx = b.new_context(viewport={"width": 1280, "height": 720})
+    pg = ctx.new_page()
+    pg.goto(url, wait_until="load", timeout=60000)
+    pg.wait_for_timeout(1500)
+    pg.click('.sm-item[data-key="training"]')
+    scene_ready(pg)
+    pg.wait_for_timeout(1200)
+    pg.focus("body")
+    return ctx, pg
+
+
+def magic_tests(b, url, res):
+    # M1. 백기 1221 (마나 10, 쿨 5초, 지속 6초): 조합 시전 -> 버프, 마나 소모, 쿨타임 길이
+    ctx, pg = fresh_training(b, url)
+    try:
+        m_before = mana(pg)
+        s_pre = sim_now(pg)
+        cast(pg, "1221")
+        pg.wait_for_timeout(250)
+        drop = m_before - mana(pg)
+        res.check("마법 백기(1221): 시전되어 버프 부착", "whiteFlag" in buff_ids(pg), f"buffs={buff_ids(pg)}")
+        res.check("마법 백기(1221): 마나 소모 10 (재생 보정 ±2)", 8.0 <= drop <= 12.0, f"drop={drop:.2f}")
+        end1 = cd_end(pg, "whiteFlag")
+        cd_len = None if end1 is None else end1 - s_pre
+        res.check("마법 백기(1221): 쿨타임 5초 (게임 시계, 오차 ±400ms)",
+                  cd_len is not None and 4600 <= cd_len <= 5400, f"cooldown={cd_len}")
+
+        # M2. 쿨타임 중 재시전은 막혀야 함: 쿨타임 종료 시각이 바뀌지 않음
+        pg.wait_for_timeout(500)
+        cast(pg, "1221")
+        pg.wait_for_timeout(250)
+        end2 = cd_end(pg, "whiteFlag")
+        res.check("마법 백기(1221): 쿨타임 중 재시전 차단 (쿨타임 종료 시각 불변)",
+                  end2 is not None and end2 == end1, f"before={end1} after={end2}")
+
+        # M3. 지속 6초 (게임 시계): 버프가 붙은 시점부터 사라질 때까지
+        # 기준점은 M1 에서 시전 직전에 잰 게임 시계(s_pre). 버프는 그 직후 붙는다.
+        ok_end = wait_for(pg, "() => ![...window.Rune.scene().player.c.buffs.map.keys()].includes('whiteFlag')", timeout_s=60, step_ms=100)
+        dur = sim_now(pg) - s_pre
+        res.check("마법 백기(1221): 지속 6초 (게임 시계 기준, 허용 5600~6700ms) 뒤 소멸",
+                  ok_end and 5600 <= dur <= 6700, f"observed={dur:.0f}ms")
+    finally:
+        ctx.close()
+
+    # M4. 잘못된 조합 1223 은 백기가 아님: 백기 버프도, 백기 쿨타임도 생기지 않아야 함
+    ctx, pg = fresh_training(b, url)
+    try:
+        cast(pg, "1223")
+        pg.wait_for_timeout(300)
+        res.check("마법 잘못된 조합(1223): 백기 버프 없음", "whiteFlag" not in buff_ids(pg), f"buffs={buff_ids(pg)}")
+        res.check("마법 잘못된 조합(1223): 백기 쿨타임 없음", cd_end(pg, "whiteFlag") is None,
+                  f"cooldown={cd_end(pg, 'whiteFlag')}")
+    finally:
+        ctx.close()
+
+    # M5. 암석 투척 1111 (마나 15, 쿨 0): 시전 시 마나 소모
+    ctx, pg = fresh_training(b, url)
+    try:
+        m_before = mana(pg)
+        cast(pg, "1111")
+        pg.wait_for_timeout(250)
+        drop = m_before - mana(pg)
+        res.check("마법 암석 투척(1111): 마나 소모 15 (재생 보정 ±2)", 13.0 <= drop <= 17.0, f"drop={drop:.2f}")
+    finally:
+        ctx.close()
+
+
 def run(url, res):
     errors = []
     with sync_playwright() as p:
@@ -183,6 +284,12 @@ def run(url, res):
         res.info("리스너: window 리스너 수 (훈련장 5회 왕복 전후)", f"before={base} after={after} delta={delta}")
         res.check("훈련장 5회 왕복 뒤 예외 없음", len(errors) == loop_errors_before,
                   "; ".join(errors[loop_errors_before:][:2]))
+
+        # 7. 마법 검사 (마법마다 새 페이지에서 시작해 상태가 섞이지 않게 함)
+        magic_errors_before = len(errors)
+        magic_tests(b, url, res)
+        res.check("마법 검사 동안 페이지 예외 없음", len(errors) == magic_errors_before,
+                  "; ".join(errors[magic_errors_before:][:2]))
 
         b.close()
 
