@@ -14,9 +14,13 @@ import argparse
 import functools
 import http.server
 import os
+import random
+import socket
+import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 from playwright.sync_api import sync_playwright
 
@@ -183,9 +187,76 @@ def run(url, res):
         b.close()
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def run_multi(res):
+    """server.js 를 띄우고 두 브라우저가 같은 결투 코드로 들어가 매치가 시작되는지 본다.
+    server.js 는 ws 패키지가 필요하다 (환경변수 NODE_PATH 로 찾는 위치를 줄 수 있음)."""
+    port = free_port()
+    env = dict(os.environ, PORT=str(port))
+    srv = subprocess.Popen(["node", "server.js"], cwd=ROOT, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        base = f"http://127.0.0.1:{port}/"
+        ready = False
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "healthz", timeout=1)
+                ready = True
+                break
+            except Exception:
+                time.sleep(0.2)
+        res.check("멀티: 서버 기동 (/healthz)", ready)
+        if not ready:
+            out = srv.stderr.read1(2000) if srv.stderr else b""
+            res.check("멀티: 서버 로그", False, out.decode("utf-8", "replace")[:200])
+            return
+        code = "smoke-" + "".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=6))
+        with sync_playwright() as p:
+            launch = {"headless": True, "args": ["--no-sandbox"]}
+            if os.environ.get("CHROME_PATH"):
+                launch["executable_path"] = os.environ["CHROME_PATH"]
+            b = p.chromium.launch(**launch)
+            pages = []
+            for _ in range(2):
+                ctx = b.new_context(viewport={"width": 1280, "height": 720})
+                pg = ctx.new_page()
+                pg.goto(base, wait_until="load", timeout=60000)
+                pg.wait_for_timeout(1500)
+                pg.click('.sm-item[data-key="multi"]')
+                pg.wait_for_selector(".duel-code", state="visible", timeout=10000)
+                pg.evaluate("() => { window.__matchStart = 0; window.addEventListener('rune:match-start', () => window.__matchStart++); }")
+                pg.fill(".duel-code", code)
+                pg.click(".duel-go")
+                pages.append(pg)
+            ok = False
+            for _ in range(150):
+                if all(pg.evaluate("() => window.__matchStart || 0") >= 1 for pg in pages):
+                    ok = True
+                    break
+                pages[0].wait_for_timeout(100)
+            res.check("멀티: 같은 코드 두 명 매치 시작", ok, f"code={code}")
+            if ok:
+                pages[0].wait_for_timeout(1000)
+                both_scene = all(pg.evaluate("() => { const s = window.Rune.scene(); return !!(s && s.pvp); }") for pg in pages)
+                res.check("멀티: 두 화면 모두 결투 상태 생성", both_scene)
+            b.close()
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except Exception:
+            srv.kill()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", help="검사할 주소 (없으면 public/ 을 임시 서버로 띄움)")
+    ap.add_argument("--multi", action="store_true", help="server.js 를 띄워 멀티 결투 매치 시작까지 검사 (ws 필요)")
     args = ap.parse_args()
     httpd = None
     url = args.url
@@ -197,6 +268,8 @@ def main():
     finally:
         if httpd:
             httpd.shutdown()
+    if args.multi:
+        run_multi(res)
     res.print()
     sys.exit(1 if res.failed() else 0)
 
