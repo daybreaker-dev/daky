@@ -13893,6 +13893,8 @@ var Be = `
             : (this.log(`피해를 입었습니다 -${e.amount}  (HP ${e.hpLeft})`, `bad`), SFX?.hit(e.amount));
     }
     log(e, t = `info`) {
+      /* 상단 가운데 기록(피해·마나·쿨타임 설명)은 연습 모드(AI 상대)에서만 보임. 결투·훈련장에서는 숨김 */
+      if (!(this.scene?.pvp instanceof PracticeMatch)) return;
       let n = document.createElement(`div`);
       for (
         n.className = `line ${t}`, n.textContent = e, this.el.log.appendChild(n);
@@ -14476,8 +14478,7 @@ window.Rune = {
 .pvp-result .res-ok:hover{background:#ffffff29}
 .pvp-result .res-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px}
 .pvp-result .res-btns .res-ok{margin:0}
-.pvp-result .res-again{font:700 14px var(--font);color:var(--text);cursor:pointer;background:#7b5cff3d;border:1px solid #b9a6ff88;border-radius:8px;padding:8px 14px}
-.pvp-result .res-again:hover{background:#7b5cff66}
+.pvp-result .res-again{margin:0;font:700 14px var(--font);color:var(--text);cursor:pointer;padding:10px 18px}
 body.pvp .settings-panel [data-tg]{opacity:.35;pointer-events:none}
 
 .pause-box{width:min(340px,100%)!important;text-align:center;padding:22px 20px}
@@ -14523,8 +14524,8 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
 :root{--ui-frame-panel:url(assets/img/d81e2e904d03.png);--ui-frame-btn:url(assets/img/483b6138aa3d.png)}
 .hud-menu .menu-btn[data-menu="duel"]{display:none!important}
 .panel:not(.stats),.guide-box{background:none!important;border:12px solid transparent!important;border-image:var(--ui-frame-panel) 12 fill/12px stretch!important;box-shadow:4px 4px 0 #05031a99!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-.guide-x,.guide-nav button,.settings-panel button,.codex-panel .cx-row,.duel-ai,.pvp-result .res-ok,.duel-row input{background:none!important;border:6px solid transparent!important;border-image:var(--ui-frame-btn) 6 fill/6px stretch!important;color:var(--text);box-shadow:none!important;image-rendering:pixelated}
-.guide-x:hover,.guide-nav button:hover:not(:disabled),.settings-panel button:hover,.codex-panel .cx-row:hover,.duel-ai:hover,.pvp-result .res-ok:hover{filter:brightness(1.25)}
+.guide-x,.guide-nav button,.settings-panel button,.codex-panel .cx-row,.duel-ai,.pvp-result .res-ok,.pvp-result .res-again,.duel-row input{background:none!important;border:6px solid transparent!important;border-image:var(--ui-frame-btn) 6 fill/6px stretch!important;color:var(--text);box-shadow:none!important;image-rendering:pixelated}
+.guide-x:hover,.guide-nav button:hover:not(:disabled),.settings-panel button:hover,.codex-panel .cx-row:hover,.duel-ai:hover,.pvp-result .res-ok:hover,.pvp-result .res-again:hover{filter:brightness(1.25)}
 .st-keys button.wait{outline:2px solid #ffd070;outline-offset:1px}
 .guide-box.settings-panel button.duel-ai{color:#ffffff!important}
 </style>
@@ -14540,6 +14541,10 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   #hud .hud-menu,#hud.pvp .hud-menu{display:flex!important;top:8px;right:8px;gap:8px}
   #hud .hud-menu .menu-btn{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}
   #hud .hud-menu .menu-btn img{width:44px}
+  /* 입력 가능한 마법 가이드(입력 중 후보 목록): 모바일에서는 작게 */
+  .input-name{transform:translateX(-20vw)}
+  .input-name .cand{font-size:11px;gap:4px;padding:2px 6px 2px 4px}
+  .input-name .cand .combo b{min-width:14px;height:14px;font-size:8px}
   .pvp-result .res-again,.pvp-result .res-ok{min-height:48px;padding:12px 22px;font-size:17px}
   #hud .hud-menu .menu-btn[data-menu="duel"]{display:none!important}
 }
@@ -14549,7 +14554,8 @@ body,button,input{font-synthesis:none;-webkit-font-smoothing:none;text-rendering
   /* 체력·마나 바: 가로 화면 폰에서 데스크톱 크기(450px)는 너무 큼. 0.6배로 줄여 글자가 읽히게 함 (zoom 은 top/left 도 줄어서 1/zoom 배 값) */
   #hud .hud-left{zoom:.6;top:24px;left:24px}
   /* 시작 메뉴 글자: 낮은 화면 높이에서 제목과 겹치지 않게 줄임 */
-  #start-menu .sm-item{font-size:22px}
+  #start-menu .sm-list{right:6vw;gap:8px}
+  #start-menu .sm-item{font-size:clamp(16px,4.4vh,20px)}
   /* 도감·설정·가이드 창: 가로 화면 폰 높이에서 화면을 거의 다 덮으므로 0.8배 */
   .guide-box{zoom:.8}
 }

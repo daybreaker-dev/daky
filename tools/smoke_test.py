@@ -245,6 +245,35 @@ def fullscreen_tests(b, url, res):
     ctx.close()
 
 
+def hud_log_tests(b, url, res):
+    """상단 가운데 기록은 연습 모드(AI 상대)에서만 보여야 한다. 훈련장에서는 보이지 않아야 한다."""
+    def log_lines(pg):
+        return pg.evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)")
+
+    ctx = b.new_context(viewport={"width": 1280, "height": 720})
+    pg = ctx.new_page()
+    pg.goto(url, wait_until="load")
+    pg.wait_for_timeout(1500)
+    pg.evaluate("() => document.querySelector('.sm-item[data-key=\"training\"]').click()")
+    scene_ready(pg)
+    pg.evaluate("() => window.Rune.scene().hud.log('훈련장 기록 probe')")
+    res.check("기록: 훈련장에서는 상단 기록이 보이지 않음", "훈련장 기록 probe" not in log_lines(pg), str(log_lines(pg))[:80])
+    ctx.close()
+
+    ctx = b.new_context(viewport={"width": 1280, "height": 720})
+    pg = ctx.new_page()
+    pg.goto(url, wait_until="load")
+    pg.wait_for_timeout(1500)
+    pg.evaluate("() => document.querySelector('.sm-item[data-key=\"single\"]').click()")
+    pg.wait_for_selector(".duel-ai", state="visible", timeout=10000)
+    pg.evaluate("() => document.querySelector('.duel-ai[data-lv=\"easy\"]').click()")
+    scene_ready(pg)
+    pg.wait_for_timeout(800)
+    pg.evaluate("() => window.Rune.scene().hud.log('연습 기록 probe')")
+    res.check("기록: 연습 모드에서는 상단 기록이 보임", "연습 기록 probe" in log_lines(pg), str(log_lines(pg))[:80])
+    ctx.close()
+
+
 def run(url, res):
     errors = []
     with sync_playwright() as p:
@@ -330,6 +359,9 @@ def run(url, res):
 
         # 8. 전체화면: 모바일(터치) 화면을 탭하면 전체화면, 데스크톱 마우스 클릭에서는 요청하지 않음
         fullscreen_tests(b, url, res)
+
+        # 9. 상단 기록: 연습 모드에서만 보임
+        hud_log_tests(b, url, res)
 
         b.close()
 
