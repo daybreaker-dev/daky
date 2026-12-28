@@ -13893,8 +13893,8 @@ var Be = `
             : (this.log(`피해를 입었습니다 -${e.amount}  (HP ${e.hpLeft})`, `bad`), SFX?.hit(e.amount));
     }
     log(e, t = `info`) {
-      /* 상단 가운데 기록(피해·마나·쿨타임 설명)은 연습 모드(AI 상대)에서만 보임. 결투·훈련장에서는 숨김 */
-      if (!(this.scene?.pvp instanceof PracticeMatch)) return;
+      /* 상단 가운데 기록(피해·마나·쿨타임 설명)은 훈련장(매치 없음)에서만 숨김. 연습 모드와 결투에서는 보임 */
+      if (!this.scene?.pvp) return;
       let n = document.createElement(`div`);
       for (
         n.className = `line ${t}`, n.textContent = e, this.el.log.appendChild(n);

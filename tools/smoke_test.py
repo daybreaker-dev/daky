@@ -246,7 +246,7 @@ def fullscreen_tests(b, url, res):
 
 
 def hud_log_tests(b, url, res):
-    """상단 가운데 기록은 연습 모드(AI 상대)에서만 보여야 한다. 훈련장에서는 보이지 않아야 한다."""
+    """상단 가운데 기록은 훈련장에서만 보이지 않고, 연습 모드와 결투에서는 보여야 한다."""
     def log_lines(pg):
         return pg.evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)")
 
@@ -484,6 +484,9 @@ def run_multi(res):
                 res.check("멀티: 두 화면 모두 결투 상태 생성", both_scene)
                 if both_scene:
                     exchange_tests(pages, res)
+                    pages[0].evaluate("() => window.Rune.scene().hud.log('결투 기록 probe')")
+                    res.check("기록: 결투에서도 상단 기록이 보임",
+                              "결투 기록 probe" in pages[0].evaluate("() => [...document.querySelectorAll('.hud-top .log .line')].map((e) => e.textContent)"))
                     # 결투를 나간 뒤 A 화면의 게임 window 리스너가 입장 전 수준으로 돌아오는지 (PvP 리스너 누수 검사)
                     exit_ok = exit_to_menu(pages[0])
                     pages[0].wait_for_timeout(500)
