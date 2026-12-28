@@ -4120,13 +4120,19 @@ function RemoteWizard(scene, x, y) {
           c = this.c,
           sim = this.scene.sim;
         if (s) {
-          let age = Math.min(0.1, Math.max(0, (e - this.netAt) / 1e3)),
+          let since = Math.max(0, (e - this.netAt) / 1e3),
+            age = Math.min(0.1, since),
+            go = since < 0.1 ? t : 0,
             tx = s.x + s.vx * age,
             ty = s.y + s.vy * age,
             k = Math.min(1, t * 18);
           Math.hypot(tx - this.x, ty - this.y) > 260
             ? this.place(tx, ty)
-            : ((this.sprite.x += (tx - this.x) * k), (this.sprite.y += (ty - this.y) * k));
+            : /* 상대 속도만큼 먼저 옮기고 남은 차이만 부드럽게 줄임 (차이만 줄이면 움직이는 동안 늘 1/18초 뒤처짐) */
+              ((this.sprite.x += s.vx * go),
+              (this.sprite.y += s.vy * go),
+              (this.sprite.x += (tx - this.x) * k),
+              (this.sprite.y += (ty - this.y) * k));
           (this.sprite.body.velocity.set(s.vx, s.vy),
             (this.facing = s.f >= 0 ? 1 : -1),
             this.setCrouch(!!s.cr),
@@ -4186,7 +4192,16 @@ function RemoteWizard(scene, x, y) {
         this.castUntil = this.scene.now + 240;
       }
       /* 상대 화면에서 판정된 피해를 표시 */
+      /** 내 화면에서 맞은 것으로 보이는 순간의 타격 효과. 피해량은 상대가 알려 줄 때 showDamage 가 표시 */
+      predictHit(v) {
+        const sim = this.scene.sim;
+        if (!this.alive || this.cloakMul <= 0 || sim.isInvulnerable(this.c)) return;
+        (this.predicted ??= {})[v.spellId] = sim.now;
+        this.scene.fx.sparkle(v.color ?? 16738938, v.point?.x ?? this.x, v.point?.y ?? this.y - 36, 8);
+        this.c.shield ? this.auras.shieldHit(v.point) : (this.hurtUntil = this.scene.now + 140);
+      }
       showDamage(v) {
+        const shown = this.scene.sim.now - (this.predicted?.[v.spellId] ?? -1e9) < 500; // 타격 효과를 이미 냈으면 숫자만
         let n = this.scene.fx,
           r = this.x,
           i = this.y - 36,
@@ -4196,11 +4211,11 @@ function RemoteWizard(scene, x, y) {
         else if (v.absorbed !== void 0)
           (vis &&
             n.floatText(r, i - 30, `방어 ${Math.round(v.absorbed)}`, { color: 9425151, size: 20 }),
-            this.auras.shieldHit(q));
+            shown || this.auras.shieldHit(q));
         else
-          ((this.hurtUntil = this.scene.now + 140),
+          (shown || (this.hurtUntil = this.scene.now + 140),
             vis && n.floatText(r, i - 30, `-${v.amount}`, { color: 16738938, size: 24 }));
-        vis && n.sparkle(v.color ?? 16738938, q?.x ?? r, q?.y ?? i, 8);
+        vis && !shown && n.sparkle(v.color ?? 16738938, q?.x ?? r, q?.y ?? i, 8);
         v.amount > 0 &&
           this.scene.bus.emit(`damage`, {
             target: this.name,
@@ -4466,6 +4481,7 @@ class PvpMatch extends DuelMatch {
           point: v.point && { x: r(v.point.x), y: r(v.point.y) },
         });
     });
+    sim.on(`hit:predict`, (v) => v.target === this.foe.c && !this.roundOver && this.foe.predictHit(v));
     sim.on(`fail:penalty`, (v) => {
       v.caster === me && this.send({ t: `fx`, k: `fail`, loss: v.loss });
     });
@@ -7396,7 +7412,11 @@ const SIMCORE = (() => {
     },
     /* ───── 피해 ───── */
     damage(t, amount, info = {}) {
-      if (t.remote) return 0; // 결투: 네트워크 상대 캐릭터의 피해는 상대 화면(맞는 쪽)이 판정해 알려 줌
+      if (t.remote) {
+        /* 결투: 네트워크 상대 캐릭터의 피해는 상대 화면(맞는 쪽)이 판정해 알려 줌. 여기서는 타격 효과만 먼저 냄 */
+        if (t.alive && amount > 0) this.emit("hit:predict", { ...info, target: t });
+        return 0;
+      }
       if (!t.alive || amount <= 0) return 0;
       for (const e of this.enemiesOf(t.team)) amount *= e.buffs.stats.dealtMult;
       const base = {
@@ -8130,7 +8150,17 @@ const SIMCORE = (() => {
             this.applySlow(h.obj, p.liftSec + p.linger);
             this.emit("tornado:hit", { tornado: p, target: h.obj });
           }
-          if (h.obj.remote) continue; // 결투: 상대 캐릭터는 맞은 쪽 화면의 결과(hit/miss)가 도착할 때까지 통과 (연출도 결과에 맞춤)
+          if (h.obj.remote) {
+            /* 결투: 피해는 맞은 쪽 화면이 판정함. 한 발짜리는 닿은 자리에서 바로 터뜨리고, 나머지는 통과시키며 타격 효과만 먼저 냄 */
+            const point = { x: hx, y: hy };
+            this.emit("hit:predict", { target: h.obj, spellId: p.spellId, color: p.color, point, dirX: p.dirX });
+            if (p.pid == null || p.pierce > 0 || p.tornado) continue;
+            this.emit("projectile:impact", { proj: p, x: hx, y: hy });
+            p.x = hx;
+            p.y = hy;
+            this.killProjectile(p);
+            return;
+          }
           this.damage(h.obj, p.damage, {
             spellId: p.spellId,
             color: p.color,
