@@ -433,6 +433,16 @@ def run_multi(res):
                     res.check("멀티: 결투 나간 뒤 게임 window 리스너가 입장 전 수준으로 돌아옴",
                               exit_ok and after_win == base_win,
                               f"before={base_win} after={after_win} menu={exit_ok}")
+                    # 같은 페이지에서 결투 재입장: 나간 뒤 입력칸이 열리고, 새 코드로 대기 상태까지 들어가야 함
+                    pages[0].evaluate("() => document.querySelector('.sm-item[data-key=\"multi\"]').click()")
+                    pages[0].wait_for_timeout(800)
+                    reopen_ok = pages[0].evaluate("() => !document.querySelector('.duel-code').disabled && !document.querySelector('.duel-go').disabled")
+                    res.check("멀티: 결투 나간 뒤 입력칸이 다시 열림", reopen_ok)
+                    pages[0].evaluate(f"() => {{ document.querySelector('.duel-code').value = '{code}-again'; document.querySelector('.duel-go').click(); }}")
+                    pages[0].wait_for_timeout(1500)
+                    msg = pages[0].evaluate("() => document.querySelector('.duel-msg').textContent")
+                    res.check("멀티: 나간 뒤 새 코드로 재입장 (상대 대기 상태)",
+                              "기다리는 중" in msg and f"{code}-again" in msg, msg[:60])
             b.close()
     finally:
         srv.terminate()

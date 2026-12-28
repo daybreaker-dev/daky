@@ -5032,6 +5032,8 @@ function DuelUI(e) {
     },
     open = () => {
       if (scn()?.pvp) return;
+      /* 끝난 매치를 나간 뒤에는 state 가 playing 으로 남아 입력칸이 잠김. 여기서 풀어 줌 */
+      if (state === `playing`) (cancel(), setMsg(``));
       ((root.dataset.mode = window.Rune?.menuMode || ``),
         (root.hidden = !1),
         setTimeout(
