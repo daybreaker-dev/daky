@@ -4,7 +4,7 @@
  * - assets/, audio/: 캐시 우선 (파일명이 내용 해시라 안전). Range 요청(음악 스트리밍)은 캐시하지 않음
  * - WebSocket(결투 중계)은 서비스 워커가 가로채지 않음 → 온라인 결투는 인터넷 필요
  */
-const CACHE = "spellcode-v19";
+const CACHE = "spellcode-v20";
 const CORE = ["index.html", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
