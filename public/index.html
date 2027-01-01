@@ -3299,6 +3299,33 @@ const saveAudio = () => {
   } catch {}
 };
 const SFX_IV_DATA = `assets/audio/bf80bf4cea90.mp3`;
+/* 기본 마법 효과음 (public/assets/audio/<hash>.mp3): 마법 id → 파일 해시 */
+const SPELL_SFX = {
+  fireball: `eda137a0eb86`,
+  iceLance: `47039b764edd`,
+  lightning: `642e4177a917`,
+  explosion: `73356be63139`,
+  grandExplosion: `9e5d02d31bbe`,
+  rockThrow: `560b3737f3f3`,
+  fog: `c7b21471b464`,
+  magicShield: `9f703cdc9e57`,
+  reflectBarrier: `429b689e6464`,
+  jonya: `36cb88af7f81`,
+  haste: `cf692234d967`,
+  arcaneMight: `8ae7996326cf`,
+  judgment: `bd71982fb8aa`,
+  thornWall: `631b3c210875`,
+  flowerBloom: `3d0e78c81c4e`,
+  tornado: `25fe4edaa467`,
+  lumosMaxima: `e9edad754952`,
+  cheonyeojubak: `b984fe052498`,
+  zoltrak: `5af34846de0e`,
+  natureBind: `25ab973b8bf1`,
+  insight1: `1affecff1a51`,
+  insight2: `04f72d95e4a4`,
+  insight3: `f44124672765`,
+  skySlash: `b5958d06ae1a`,
+};
 const SFX_VOLUME = 0.5,
   SFX = (() => {
     let ctx = null,
@@ -3311,7 +3338,9 @@ const SFX_VOLUME = 0.5,
       starBuf = {},
       ivLoading = !1,
       ivSrc = null,
-      ivGain = null;
+      ivGain = null,
+      spellBuf = {},
+      spellLast = {};
     const init = () => {
         if (ctx) return ctx;
         try {
@@ -3387,9 +3416,25 @@ const SFX_VOLUME = 0.5,
           ivLoading = !1;
         });
     };
+    /* 마법 효과음 한 개를 받아 디코딩. 실패하면 다음에 다시 시도 */
+    const loadSpell = (id) => {
+      let c = init();
+      if (!c || !SPELL_SFX[id] || spellBuf[id] !== void 0) return;
+      spellBuf[id] = null;
+      fetch(`assets/audio/${SPELL_SFX[id]}.mp3`)
+        .then((r) => r.arrayBuffer())
+        .then((b) => c.decodeAudioData(b))
+        .then((b) => {
+          spellBuf[id] = b;
+        })
+        .catch(() => {
+          delete spellBuf[id];
+        });
+    };
     return {
       preload() {
         loadIV();
+        Object.keys(SPELL_SFX).forEach(loadSpell);
       },
       /* 효과음 음량 (0~1). 설정 슬라이더에서 바로 반영 */
       setLevel(v) {
@@ -3443,6 +3488,24 @@ const SFX_VOLUME = 0.5,
           tone(c, `triangle`, f, f, t, 0.1, 0.3);
           tone(c, `square`, f * 2, f * 2, t, 0.04, 0.05, 0.002);
         }
+      },
+      /* 기본 마법 효과음: 시전 시 한 번만 재생. 같은 마법은 80ms 안에 다시 울리지 않게 막음 */
+      spell(id) {
+        if (!SPELL_SFX[id]) return;
+        let c = ready();
+        if (!c) return;
+        let now = performance.now();
+        if (spellLast[id] && now - spellLast[id] < 80) return;
+        spellLast[id] = now;
+        if (spellBuf[id] === void 0) loadSpell(id);
+        if (!spellBuf[id]) return;
+        let sr = c.createBufferSource(),
+          g = c.createGain();
+        sr.buffer = spellBuf[id];
+        g.gain.value = 0.8;
+        sr.connect(g);
+        g.connect(master);
+        sr.start();
       },
       cast(spell) {
         if (spell?.kind === `fifth` || spell?.kind === `coffin`) return; // 전용 연출음이 따로 있음
@@ -5557,6 +5620,8 @@ class SimView {
       (this.flashAt = -1e9));
     /* 시전 / 버프 */
     on(`cast`, ({ caster: c, spell: s, cost, damage, empowered, aim }) => {
+      /* 상대의 시전은 그 상대가 안개에 가려져 있지 않을 때만 소리 재생 (내 시전은 항상) */
+      (c === e.player.c || !e.sim.isCloaked(c)) && SFX.spell(s.id);
       (c.view?.playCast?.(),
         fx.ring(c.x, c.y - 3, { color: s.color, radius: 54, scaleY: 0.3, duration: 380 }),
         s.kind === `projectile` &&
