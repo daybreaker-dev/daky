@@ -10709,11 +10709,6 @@ SIMCORE.registerKind(`flame`, {
  * 피해: 빔 안에 있는 동안 초당 dps 를 누적 (화염 방사와 같은 정수 피해 방식). 빔 폭은 처음 넓고 끝으로 갈수록 가늘어짐 */
 const GASTER_SCALE = 1.5; // 블래스터 전체 크기 배율 (그림·입 위치·거리·빔 굵기)
 const GASTER_MOUTH = 21.5 * GASTER_SCALE; // 블래스터 중심에서 입(빔이 나오는 곳)까지 거리 (그림 기준 입 중심)
-/* 눈 가림 영역 (그림 픽셀 기준, 그림 중심 (21, 28.5)): 왼쪽 눈 x 8~15, 오른쪽 눈 x 27~34, y 22~32 */
-const GASTER_EYES = [
-  { x0: 8, x1: 15, y0: 22, y1: 32 },
-  { x0: 27, x1: 34, y0: 22, y1: 32 },
-];
 const GASTER_SPAN = 200; // 블래스터가 조준한 상대에서 떨어진 거리 (반지름)
 const GASTER_HALF_H = (57 * GASTER_SCALE) / 2; // 블래스터 그림의 반쪽 높이 (바닥 위로 띄우는 기준)
 const GASTER_FRAMES = [
@@ -10801,7 +10796,6 @@ class GasterView {
     this.done = !1;
     this.body = null;
     this.sprite = null;
-    this.lid = null;
     this.shake = 0;
     this.beam = scene.add.graphics().setDepth(_.fx + 0.5); // 그림 뒤쪽: 입이 열린 틈으로 빔이 이어져 보임
     this.glow = scene.add
@@ -10814,9 +10808,8 @@ class GasterView {
       if (this.done || !scene.textures.exists(`gaster0`)) return;
       // 그림과 눈 가림을 한 묶음으로: 컨테이너가 회전·위치를 함께 따라감
       this.sprite = scene.add.image(0, 0, `gaster0`).setScale(GASTER_SCALE);
-      this.lid = scene.add.graphics();
       this.body = scene.add
-        .container(o.bx, o.by, [this.sprite, this.lid])
+        .container(o.bx, o.by, [this.sprite])
         .setRotation(o.ang - Math.PI / 2) // 그림은 입이 아래를 향하므로, 입 쪽이 빔 방향을 보게 돌림
         .setDepth(_.fx + 1);
     });
@@ -10840,28 +10833,16 @@ class GasterView {
       to = from + s.duration,
       firing = t >= from && t <= to;
     this.shake = firing ? Math.round(Math.sin(t * 90)) : 0; // 빔 동안 1px 떨림 (그림과 빔 시작점에 같이 적용)
-    // 그림: 충전 중 0→2 (입 다문 채), 그 뒤 3→4 (입이 열림), 빔 동안 5 고정, 끝나면 흐려짐
+    // 그림 프레임 (시트 그대로): 충전 0→2, 입이 열리며 3, 발사 중 4(왼쪽 눈 감음)↔5(오른쪽 눈 감음) 번갈아, 끝나면 3 으로 흐려짐
     if (this.body) {
-      let f = 5;
+      let f = 3;
       if (t < from) f = Math.min(2, Math.floor((t / from) * 3));
       else if (t < from + 0.15) f = 3;
-      else if (t < from + 0.3) f = 4;
+      else if (firing) f = Math.floor((t - from) / 0.12) % 2 === 0 ? 4 : 5;
       this.sprite.setTexture(`gaster${f}`);
       this.body
         .setPosition(o.bx + this.shake, o.by)
         .setAlpha(Math.min(1, t / 0.15) * (t > to ? Math.max(0, 1 - (t - to) / 0.3) : 1));
-      // 눈 가림: 발사 중 0.12초마다 왼쪽·오른쪽 눈을 번갈아 감음
-      const g = this.lid;
-      g.clear();
-      if (firing) {
-        const e = GASTER_EYES[Math.floor((t - from) / 0.12) % 2];
-        g.fillStyle(0xffffff, 1).fillRect(
-          (e.x0 - 21) * GASTER_SCALE,
-          (e.y0 - 28.5) * GASTER_SCALE,
-          (e.x1 - e.x0) * GASTER_SCALE,
-          (e.y1 - e.y0) * GASTER_SCALE,
-        );
-      }
     }
     // 빔: 폭이 줄어들며 픽셀 단위로 떨림 (gif 의 흰 기둥 연출). 시작점은 입 중심
     const g = this.beam;
