@@ -491,6 +491,27 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     desc: `지팡이 끝에서 불길 한 줄기를 6초 동안 뿜습니다. 불길 안의 상대는 초당 10의 피해를 받습니다. 시전자가 움직이면 불길도 함께 따라갑니다.`,
   },
   {
+    id: `gasterBlaster`,
+    name: `가스터 블래스터`,
+    category: `attack`,
+    kind: `gaster`,
+    secret: true,
+    attr: `3`,
+    combo: `3112`,
+    manaCost: 40,
+    cooldown: 1,
+    damage: 40, // 블래스터 한 발의 피해 (빔이 나가는 동안 초당 누적)
+    duration: 1, // 빔이 나가는 시간(초)
+    charge: 0.5, // 소환 후 입을 여는 데 걸리는 시간(초). 이 동안은 빔이 없음
+    tick: 0.25, // 피해를 주는 간격(초)
+    range: 1000, // 빔 길이
+    chainDecay: 0.8, // 연속 사용 때마다 다음 블래스터의 마나·피해에 곱하는 비율 (20% 감소)
+    chainTime: 3, // 마지막 사용 뒤 이 시간(초) 안에 다시 쓰면 연속 사용이 이어짐 (쓸 때마다 초기화)
+    color: 0xffffff,
+    ai: { skip: true },
+    desc: `현재 상대의 위치를 조준하는 가스터 블래스터를 소환해 빔을 쏩니다. 빔 안의 상대는 빔이 나가는 동안 피해를 받습니다. 3초 안에 다시 쓰면 다음 블래스터의 마나와 피해가 20%씩 줄어들고, 쓸 때마다 3초가 새로 시작됩니다.`,
+  },
+  {
     id: `cheonyeojubak`,
     name: `천여주박`,
     category: `buff`,
@@ -7397,11 +7418,26 @@ const SIMCORE = (() => {
     cooldownMult() {
       return this.mods.cooldownMultiplier ? this.mods.cooldownMultiplier() : 1;
     },
-    effectiveCost(spell) {
-      return spell.manaCost * this.costMult();
+    effectiveCost(spell, c = null) {
+      return spell.manaCost * this.costMult() * (c ? this.chainMult(c, spell) : 1);
+    },
+    /** 연속 사용 배율: chainDecay 가 있는 마법만. 사용할 때마다 한 번씩 곱해지고 (0.8, 0.64 …), chainTime 동안 쓰지 않으면 1 로 돌아감 */
+    chainMult(c, spell) {
+      if (!spell.chainDecay) return 1;
+      const ch = c.chain?.[spell.id];
+      if (!ch || this.now - ch.at > spell.chainTime * 1e3) return 1;
+      return Math.pow(spell.chainDecay, ch.n);
+    },
+    /** 사용 기록: 지속 시간 안에 다시 쓰면 횟수를 늘리고, 매번 시간을 새로 시작 */
+    noteChain(c, spell) {
+      if (!spell.chainDecay) return;
+      c.chain ??= {};
+      const ch = c.chain[spell.id],
+        live = ch && this.now - ch.at <= spell.chainTime * 1e3;
+      c.chain[spell.id] = { n: live ? ch.n + 1 : 1, at: this.now };
     },
     canAfford(c, spell) {
-      return c.mana >= this.effectiveCost(spell);
+      return c.mana >= this.effectiveCost(spell, c);
     },
     cooldownOf(c, spell, now = this.now) {
       const end = c.cooldownEnd.get(spell.cdGroup ?? spell.id) ?? 0;
@@ -7911,7 +7947,7 @@ const SIMCORE = (() => {
       if (cd.remaining > 0) return fail("cooldown", { remaining: cd.remaining });
       const pre = KIND_META[spell.kind]?.precheck?.(this, c, spell);
       if (pre) return fail(pre); // 마나 부족과 같은 판정: 마나·쿨타임 소모 없이 실패
-      const cost = this.effectiveCost(spell);
+      const cost = this.effectiveCost(spell, c);
       if (c.mana < cost) return fail("mana", { need: Math.ceil(cost), have: Math.floor(c.mana) });
       c.spendMana(cost);
       c.cooldownEnd.set(
@@ -7922,8 +7958,10 @@ const SIMCORE = (() => {
       if (thief) return this.castStolen(c, thief, spell, cost);
       const mult = c.buffs.stats.damageMult;
       const empowered = spell.category === "attack" && mult > 1;
-      const damage = spell.category === "attack" ? Math.round(spell.damage * mult) : 0;
+      const damage =
+        spell.category === "attack" ? Math.round(spell.damage * mult * this.chainMult(c, spell)) : 0;
       const ctx = { caster: c, spell, aim, damage, empowered };
+      this.noteChain(c, spell); // 배율은 위에서 이미 계산했으므로, 이번 사용을 기록하는 것은 그 뒤에
       KIND_HANDLERS[spell.kind](this, ctx);
       this.emit("cast", { caster: c, spell, cost: Math.round(cost), damage, empowered, aim });
       return { ok: true, ctx };
@@ -10663,6 +10701,204 @@ SIMCORE.registerKind(`flame`, {
   },
   view(sim, scene) {
     sim.on(`flame:start`, ({ flame: o }) => scene.addEffect(new FlameView(scene, o)));
+  },
+});
+/* ───────── 가스터 블래스터 ─────────
+ * 시간표(초): 소환 → charge 동안 입을 여는 연출(빔 없음) → duration 동안 빔 → 사라짐.
+ * 조준: 시전할 때의 상대 위치. 블래스터는 상대 옆(시전자 쪽)에 떠서 조준점을 향하고, 빔은 조준점을 지나 range 까지 나감.
+ * 피해: 빔 안에 있는 동안 초당 dps 를 누적 (화염 방사와 같은 정수 피해 방식). 빔 폭은 처음 넓고 끝으로 갈수록 가늘어짐 */
+const GASTER_MOUTH = 24; // 블래스터 중심에서 입(빔이 나오는 곳)까지 거리
+const GASTER_SPAN = 220; // 블래스터가 조준점에서 떨어진 거리
+const GASTER_FRAMES = [
+  `e7cf07d59a6e`,
+  `e64717f94d37`,
+  `bdaa8cdc53e1`,
+  `5a91dc1617d7`,
+  `8e6b21c1ff56`,
+  `d6c621b75c8d`,
+]; // 스프라이트 시트의 Gaster Blaster 6프레임 (0~2: 입 다뭄, 3~5: 입이 열림)
+/* 빔 폭(픽셀): 빔 시작 20 → 끝 6. t 는 빔 시작부터 경과 초 */
+function gasterWidth(spell, t) {
+  const u = Math.min(1, Math.max(0, t / spell.duration));
+  return 20 - 14 * u;
+}
+/* 빔(중심선 위 점들 + 폭의 절반)과 상대 몸(사각형)이 겹치는지 */
+function gasterBeamHits(o, rect, t) {
+  const hw = gasterWidth(o.spell, t) / 2,
+    inside = (x, y) =>
+      x >= rect.x - hw && x <= rect.x + rect.w + hw && y >= rect.y - hw && y <= rect.y + rect.h + hw;
+  for (let r = 0; r <= o.range; r += 4)
+    if (inside(o.ox + Math.cos(o.ang) * r, o.oy + Math.sin(o.ang) * r)) return true;
+  return false;
+}
+SIMCORE.WORLD_KINDS.gaster = {
+  list: `gasters`,
+  startEvent: `gaster:start`,
+  step(sim, o, dt) {
+    const s = o.spell,
+      t = (sim.now - o.bornAt) / 1e3,
+      from = s.charge,
+      to = from + s.duration;
+    if (t < from) return;
+    if (t > to) {
+      // 빔이 끝날 때 틱 사이에 남은 피해를 한 번에 줌 (끝나는 순간 누락되지 않게). 한 번만 실행됨
+      for (const [tg, st] of o.acc)
+        if (st.acc >= 0.5) sim.damage(tg, Math.round(st.acc), { spellId: s.id, color: s.color, point: tg.center() });
+      o.acc.clear();
+      return;
+    }
+    for (const tg of sim.targetsOf(o.team)) {
+      if (!gasterBeamHits(o, tg.hitRect(), t - from)) {
+        o.acc.delete(tg);
+        continue;
+      }
+      const st = o.acc.get(tg) ?? { t: 0, acc: 0 };
+      st.t += dt;
+      st.acc += o.dps * dt;
+      if (st.t >= s.tick) {
+        const dmg = Math.floor(st.acc + 1e-9);
+        st.t = 0;
+        st.acc -= dmg;
+        if (dmg > 0) sim.damage(tg, dmg, { spellId: s.id, color: s.color, point: tg.center() });
+      }
+      o.acc.set(tg, st);
+    }
+  },
+  end(sim, o) {
+    o.active = !1;
+  },
+};
+function ensureGaster(e, cb) {
+  let n = 0;
+  const done = () => {
+    if (++n === GASTER_FRAMES.length) cb();
+  };
+  GASTER_FRAMES.forEach((h, i) => {
+    if (e.textures.exists(`gaster${i}`)) return done();
+    const im = new Image();
+    im.onload = () => {
+      try {
+        if (!e.textures.exists(`gaster${i}`)) e.textures.addImage(`gaster${i}`, im);
+      } catch (x) {}
+      done();
+    };
+    im.onerror = done;
+    im.src = `assets/img/${h}.png`;
+  });
+}
+class GasterView {
+  constructor(scene, o) {
+    this.scene = scene;
+    this.o = o;
+    this.t = 0;
+    this.done = !1;
+    this.sprite = null;
+    this.beam = scene.add.graphics().setDepth(_.fx + 1);
+    this.glow = scene.add
+      .image(o.ox, o.oy, `glow`)
+      .setScale(0.6)
+      .setAlpha(0)
+      .setBlendMode(l.default.BlendModes.ADD)
+      .setDepth(_.fx + 2);
+    ensureGaster(scene, () => {
+      if (this.done) return;
+      if (scene.textures.exists(`gaster0`))
+        this.sprite = scene.add
+          .image(o.bx, o.by, `gaster0`)
+          .setRotation(o.ang - Math.PI / 2) // 그림은 입이 아래를 향하므로, 입 쪽이 빔 방향을 보게 돌림
+          .setDepth(_.fx + 1);
+    });
+  }
+  destroy() {
+    this.done = !0;
+    this.beam.destroy();
+    this.glow.destroy();
+    if (this.sprite) this.sprite.destroy();
+  }
+  update(r, dt) {
+    const o = this.o,
+      s = o.spell;
+    if (!o.active) {
+      this.destroy();
+      return !1;
+    }
+    this.t += dt;
+    const t = this.t,
+      from = s.charge,
+      to = from + s.duration,
+      firing = t >= from && t <= to;
+    // 스프라이트: 충전 중 0→2 (입 다문 채), 그 뒤 3→4 (입이 열림), 빔 동안 5 고정, 끝나면 흐려짐
+    if (this.sprite) {
+      let f = 5;
+      if (t < from) f = Math.min(2, Math.floor((t / from) * 3));
+      else if (t < from + 0.15) f = 3;
+      else if (t < from + 0.3) f = 4;
+      const shake = firing ? Math.round(Math.sin(t * 90)) : 0; // 빔 동안 1px 떨림
+      this.sprite
+        .setTexture(`gaster${f}`)
+        .setPosition(o.bx + shake, o.by)
+        .setAlpha(Math.min(1, t / 0.15) * (t > to ? Math.max(0, 1 - (t - to) / 0.3) : 1));
+    }
+    // 빔: 폭이 줄어들며 픽셀 단위로 떨림 (gif 의 흰 기둥 연출)
+    const g = this.beam;
+    g.clear();
+    if (firing) {
+      const w = Math.max(2, Math.round(gasterWidth(s, t - from) + Math.sin(t * 70)));
+      const hw = w / 2,
+        c = Math.cos(o.ang),
+        sn = Math.sin(o.ang),
+        px = -sn * hw,
+        py = c * hw,
+        ex = o.ox + c * o.range,
+        ey = o.oy + sn * o.range;
+      g.fillStyle(0xffffff, 1).fillPoints(
+        [
+          { x: o.ox + px, y: o.oy + py },
+          { x: ex + px, y: ey + py },
+          { x: ex - px, y: ey - py },
+          { x: o.ox - px, y: o.oy - py },
+        ],
+        !0,
+      );
+    }
+    this.glow.setAlpha(firing ? 0.6 : 0);
+    if (t > to + 0.3) {
+      this.destroy();
+      return !1;
+    }
+    return !0;
+  }
+}
+SIMCORE.registerKind(`gaster`, {
+  required: [`range`, `duration`, `tick`, `charge`],
+  handler(sim, { caster, spell, damage }) {
+    const p = caster.center(),
+      dir = caster.facing >= 0 ? 1 : -1,
+      foe = sim.targetsOf(caster.team).find((t) => t.alive),
+      aimP = foe ? foe.center() : { x: p.x + dir * 400, y: p.y }, // 상대 위치를 조준 (없으면 앞쪽)
+      side = Math.sign(p.x - aimP.x) || -dir, // 블래스터는 시전자 쪽에 뜸
+      bx = aimP.x + side * GASTER_SPAN,
+      by = aimP.y - 60,
+      ang = Math.atan2(aimP.y - by, aimP.x - bx);
+    sim.spawnWorldObject(`gaster`, {
+      active: !0,
+      team: caster.team,
+      caster,
+      spell,
+      dps: damage / spell.duration, // 빔 한 번에 damage 만큼
+      bx,
+      by,
+      ang,
+      ox: bx + Math.cos(ang) * GASTER_MOUTH,
+      oy: by + Math.sin(ang) * GASTER_MOUTH,
+      range: spell.range,
+      bornAt: sim.now,
+      acc: new Map(),
+      expiresAt: sim.now + (spell.charge + spell.duration + 0.3) * 1e3,
+    });
+  },
+  view(sim, scene) {
+    sim.on(`gaster:start`, ({ gaster: o }) => scene.addEffect(new GasterView(scene, o)));
   },
 });
 /* ───────── 흑관 (90키) ─────────
