@@ -509,7 +509,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     chainTime: 3, // 마지막 사용 뒤 이 시간(초) 안에 다시 쓰면 연속 사용이 이어짐 (쓸 때마다 초기화)
     color: 0xffffff,
     ai: { skip: true },
-    desc: `가장 가까운 상대를 조준하는 가스터 블래스터를 소환해 빔을 쏩니다. 빔 안의 상대는 빔이 나가는 동안 피해를 받습니다. 3초 안에 다시 쓰면 다음 블래스터의 마나와 피해가 20%씩 줄어들고, 쓸 때마다 3초가 새로 시작됩니다.`,
+    desc: `가장 가까운 상대 주변 무작위 위치에 가스터 블래스터를 소환해 그 상대를 조준하고 빔을 쏩니다. 빔 안의 상대는 빔이 나가는 동안 피해를 받습니다. 3초 안에 다시 쓰면 다음 블래스터의 마나와 피해가 20%씩 줄어들고, 쓸 때마다 3초가 새로 시작됩니다.`,
   },
   {
     id: `cheonyeojubak`,
@@ -10707,8 +10707,9 @@ SIMCORE.registerKind(`flame`, {
  * 시간표(초): 소환 → charge 동안 입을 여는 연출(빔 없음) → duration 동안 빔 → 사라짐.
  * 조준: 시전할 때의 상대 위치. 블래스터는 상대 옆(시전자 쪽)에 떠서 조준점을 향하고, 빔은 조준점을 지나 range 까지 나감.
  * 피해: 빔 안에 있는 동안 초당 dps 를 누적 (화염 방사와 같은 정수 피해 방식). 빔 폭은 처음 넓고 끝으로 갈수록 가늘어짐 */
-const GASTER_MOUTH = 24; // 블래스터 중심에서 입(빔이 나오는 곳)까지 거리
-const GASTER_SPAN = 220; // 블래스터가 조준점에서 떨어진 거리
+const GASTER_SCALE = 1.5; // 블래스터 전체 크기 배율 (그림·입 위치·거리·빔 굵기)
+const GASTER_MOUTH = 24 * GASTER_SCALE; // 블래스터 중심에서 입(빔이 나오는 곳)까지 거리
+const GASTER_SPAN = 220 * GASTER_SCALE; // 블래스터가 조준한 상대에서 떨어진 거리
 const GASTER_FRAMES = [
   `e7cf07d59a6e`,
   `e64717f94d37`,
@@ -10720,7 +10721,7 @@ const GASTER_FRAMES = [
 /* 빔 폭(픽셀): 빔 시작 20 → 끝 6. t 는 빔 시작부터 경과 초 */
 function gasterWidth(spell, t) {
   const u = Math.min(1, Math.max(0, t / spell.duration));
-  return 20 - 14 * u;
+  return (20 - 14 * u) * GASTER_SCALE;
 }
 /* 빔(중심선 위 점들 + 폭의 절반)과 상대 몸(사각형)이 겹치는지 */
 function gasterBeamHits(o, rect, t) {
@@ -10796,7 +10797,7 @@ class GasterView {
     this.beam = scene.add.graphics().setDepth(_.fx + 1);
     this.glow = scene.add
       .image(o.ox, o.oy, `glow`)
-      .setScale(0.6)
+      .setScale(0.6 * GASTER_SCALE)
       .setAlpha(0)
       .setBlendMode(l.default.BlendModes.ADD)
       .setDepth(_.fx + 2);
@@ -10806,6 +10807,7 @@ class GasterView {
         this.sprite = scene.add
           .image(o.bx, o.by, `gaster0`)
           .setRotation(o.ang - Math.PI / 2) // 그림은 입이 아래를 향하므로, 입 쪽이 빔 방향을 보게 돌림
+          .setScale(GASTER_SCALE)
           .setDepth(_.fx + 1);
     });
   }
@@ -10878,15 +10880,22 @@ SIMCORE.registerKind(`gaster`, {
         const q = t.center();
         return (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
       },
+      // 기존 자동 조준 후보 (골렘 복귀 우선, 안개 속 상대 제외) 중 가장 가까운 상대
       foe = sim
-        .targetsOf(caster.team)
+        .autoAimCandidates(caster.team)
         .filter((t) => t.alive)
-        .reduce((a, b) => (!a || d2(b) < d2(a) ? b : a), null), // 쏠 때마다 가장 가까운 상대를 고름
-      aimP = foe ? foe.center() : { x: p.x + dir * 400, y: p.y }, // 상대 위치를 조준 (없으면 앞쪽)
-      side = Math.sign(p.x - aimP.x) || -dir, // 블래스터는 시전자 쪽에 뜸
-      bx = aimP.x + side * GASTER_SPAN,
-      by = aimP.y - 60,
-      ang = Math.atan2(aimP.y - by, aimP.x - bx);
+        .reduce((a, b) => (!a || d2(b) < d2(a) ? b : a), null),
+      // 무작위 위치: 시전 횟수를 시드로 한 값. 두 화면이 같은 순서로 시전을 재현하므로 같은 위치가 나옴
+      shots = (caster.gasterShots = (caster.gasterShots ?? 0) + 1),
+      seed = shots * 12.9898 + [...String(caster.team)].reduce((a, ch) => a + ch.charCodeAt(0), 0),
+      rnd = (() => {
+        const v = Math.sin(seed) * 43758.5453;
+        return v - Math.floor(v);
+      })(),
+      aimP = foe ? foe.center() : { x: p.x + dir * 400, y: p.y }, // 상대가 없으면 앞쪽
+      bx = foe ? aimP.x + Math.cos(rnd * Math.PI * 2) * GASTER_SPAN : aimP.x - dir * GASTER_SPAN,
+      by = foe ? aimP.y + Math.sin(rnd * Math.PI * 2) * GASTER_SPAN : aimP.y - 60 * GASTER_SCALE,
+      ang = Math.atan2(aimP.y - by, aimP.x - bx); // 블래스터가 조준한 상대를 향함
     sim.spawnWorldObject(`gaster`, {
       active: !0,
       team: caster.team,
