@@ -499,7 +499,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     attr: `3`,
     combo: `3112`,
     manaCost: 40,
-    cooldown: 1,
+    cooldown: 0,
     damage: 40, // 블래스터 한 발의 피해 (빔이 나가는 동안 초당 누적)
     duration: 1, // 빔이 나가는 시간(초)
     charge: 0.5, // 소환 후 입을 여는 데 걸리는 시간(초). 이 동안은 빔이 없음
@@ -509,7 +509,7 @@ var I, RULE_ATTRS, RULE_GROUPS, L;
     chainTime: 3, // 마지막 사용 뒤 이 시간(초) 안에 다시 쓰면 연속 사용이 이어짐 (쓸 때마다 초기화)
     color: 0xffffff,
     ai: { skip: true },
-    desc: `현재 상대의 위치를 조준하는 가스터 블래스터를 소환해 빔을 쏩니다. 빔 안의 상대는 빔이 나가는 동안 피해를 받습니다. 3초 안에 다시 쓰면 다음 블래스터의 마나와 피해가 20%씩 줄어들고, 쓸 때마다 3초가 새로 시작됩니다.`,
+    desc: `가장 가까운 상대를 조준하는 가스터 블래스터를 소환해 빔을 쏩니다. 빔 안의 상대는 빔이 나가는 동안 피해를 받습니다. 3초 안에 다시 쓰면 다음 블래스터의 마나와 피해가 20%씩 줄어들고, 쓸 때마다 3초가 새로 시작됩니다.`,
   },
   {
     id: `cheonyeojubak`,
@@ -10874,7 +10874,14 @@ SIMCORE.registerKind(`gaster`, {
   handler(sim, { caster, spell, damage }) {
     const p = caster.center(),
       dir = caster.facing >= 0 ? 1 : -1,
-      foe = sim.targetsOf(caster.team).find((t) => t.alive),
+      d2 = (t) => {
+        const q = t.center();
+        return (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+      },
+      foe = sim
+        .targetsOf(caster.team)
+        .filter((t) => t.alive)
+        .reduce((a, b) => (!a || d2(b) < d2(a) ? b : a), null), // 쏠 때마다 가장 가까운 상대를 고름
       aimP = foe ? foe.center() : { x: p.x + dir * 400, y: p.y }, // 상대 위치를 조준 (없으면 앞쪽)
       side = Math.sign(p.x - aimP.x) || -dir, // 블래스터는 시전자 쪽에 뜸
       bx = aimP.x + side * GASTER_SPAN,
