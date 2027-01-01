@@ -10709,7 +10709,8 @@ SIMCORE.registerKind(`flame`, {
  * 피해: 빔 안에 있는 동안 초당 dps 를 누적 (화염 방사와 같은 정수 피해 방식). 빔 폭은 처음 넓고 끝으로 갈수록 가늘어짐 */
 const GASTER_SCALE = 1.5; // 블래스터 전체 크기 배율 (그림·입 위치·거리·빔 굵기)
 const GASTER_MOUTH = 24 * GASTER_SCALE; // 블래스터 중심에서 입(빔이 나오는 곳)까지 거리
-const GASTER_SPAN = 220 * GASTER_SCALE; // 블래스터가 조준한 상대에서 떨어진 거리
+const GASTER_SPAN = 200; // 블래스터가 조준한 상대에서 떨어진 거리 (반지름)
+const GASTER_HALF_H = (57 * GASTER_SCALE) / 2; // 블래스터 그림의 반쪽 높이 (바닥 위로 띄우는 기준)
 const GASTER_FRAMES = [
   `e7cf07d59a6e`,
   `e64717f94d37`,
@@ -10893,8 +10894,12 @@ SIMCORE.registerKind(`gaster`, {
         return v - Math.floor(v);
       })(),
       aimP = foe ? foe.center() : { x: p.x + dir * 400, y: p.y }, // 상대가 없으면 앞쪽
-      bx = foe ? aimP.x + Math.cos(rnd * Math.PI * 2) * GASTER_SPAN : aimP.x - dir * GASTER_SPAN,
-      by = foe ? aimP.y + Math.sin(rnd * Math.PI * 2) * GASTER_SPAN : aimP.y - 60 * GASTER_SCALE,
+      floorY = sim.groundY - GASTER_HALF_H, // 블래스터가 바닥 위에 뜨는 가장 낮은 높이
+      a = rnd * Math.PI * 2,
+      // 아래쪽이 바닥을 넘으면 위쪽으로 뒤집어 반지름을 유지 (그래도 넘으면 아래 Math.min 에서 바닥에 맞춤)
+      sinA = foe && aimP.y + Math.sin(a) * GASTER_SPAN > floorY ? -Math.abs(Math.sin(a)) : Math.sin(a),
+      bx = foe ? aimP.x + Math.cos(a) * GASTER_SPAN : aimP.x - dir * GASTER_SPAN,
+      by = Math.min(floorY, foe ? aimP.y + sinA * GASTER_SPAN : aimP.y - 60 * GASTER_SCALE),
       ang = Math.atan2(aimP.y - by, aimP.x - bx); // 블래스터가 조준한 상대를 향함
     sim.spawnWorldObject(`gaster`, {
       active: !0,
