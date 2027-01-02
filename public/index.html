@@ -3326,6 +3326,8 @@ const SPELL_SFX = {
   insight3: `f44124672765`,
   skySlash: `b5958d06ae1a`,
 };
+/* 지연 뒤 공격이 나가는 마법: 시전 순간이 아니라 실제 발동(spell:fire) 때 효과음 재생 */
+const SPELL_FIRE_SFX = new Set([`lightning`, `explosion`, `rockThrow`, `grandExplosion`, `zoltrak`, `natureBind`]);
 const SFX_VOLUME = 0.5,
   SFX = (() => {
     let ctx = null,
@@ -5618,16 +5620,18 @@ class SimView {
       (this.blindG = e.add.graphics().setScrollFactor(0).setDepth(9000)),
       (this.flashG = e.add.graphics().setScrollFactor(0).setDepth(9001)),
       (this.flashAt = -1e9));
+    /* 효과음 재생 판정: 내 마법은 항상, 상대 마법은 그 상대가 안개에 가려져 있지 않을 때만 */
+    const playSpell = (c, s) => (c === e.player.c || !e.sim.isCloaked(c)) && SFX.spell(s.id);
     /* 시전 / 버프 */
     on(`cast`, ({ caster: c, spell: s, cost, damage, empowered, aim }) => {
-      /* 상대의 시전은 그 상대가 안개에 가려져 있지 않을 때만 소리 재생 (내 시전은 항상) */
-      (c === e.player.c || !e.sim.isCloaked(c)) && SFX.spell(s.id);
+      !SPELL_FIRE_SFX.has(s.id) && playSpell(c, s);
       (c.view?.playCast?.(),
         fx.ring(c.x, c.y - 3, { color: s.color, radius: 54, scaleY: 0.3, duration: 380 }),
         s.kind === `projectile` &&
           fx.flash(aim.origin.x, aim.origin.y, { color: s.color, size: 120, duration: 180 }),
         c === e.player.c && bus.emit(`spell:cast`, { spell: s, cost, damage, empowered, aim }));
     });
+    on(`spell:fire`, ({ caster: c, spell: s }) => playSpell(c, s));
     on(`cast:fail`, (r) => bus.emit(`spell:fail`, r));
     /* 마법 간파: 가로챈 쪽에 '간파!' 연출, 가로채인 쪽(플레이어)에는 실패 안내 */
     on(`spell:stolen`, ({ source: s, thief: t }) => {
@@ -6366,6 +6370,7 @@ const SIMCORE = (() => {
       const area = {
         id: sim.nextId++,
         spell,
+        caster,
         team: caster.team,
         x: p.x,
         y: p.y,
@@ -7984,6 +7989,7 @@ const SIMCORE = (() => {
       }
     },
     fireBeam(beam) {
+      this.emit("spell:fire", { caster: beam.caster, spell: beam.spell });
       if (beam.spell.kind === "bind") return this.fireBind(beam);
       const { caster, spell, damage, dir } = beam,
         { a, b } = this.beamLine(beam);
@@ -8335,6 +8341,7 @@ const SIMCORE = (() => {
         this.emit("volley:cancel", { volley: v });
         return;
       } // 시전자가 쓰러지면 불발
+      this.emit("spell:fire", { caster: c, spell: v.spell });
       const from = c.center();
       let tgt = null,
         bd = Infinity; // 발사 순간 보이는 가장 가까운 상대 위치로 고정 조준 (안개 속 상대는 안 보임)
@@ -8754,6 +8761,7 @@ const SIMCORE = (() => {
     },
     explodeArea(a) {
       a.done = true;
+      this.emit("spell:fire", { caster: a.caster, spell: a.spell });
       let hit = 0;
       for (const t of this.targetsOf(a.team)) {
         const d = distPointRect(a.x, a.y, t.hitRect());
